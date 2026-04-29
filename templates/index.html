@@ -69,6 +69,12 @@ body {
 }
 .journal-tag.nphoton { background: #e3f2fd; color: #0d47a1; }
 .journal-tag.nnano { background: #fce4ec; color: #880e4f; }
+.journal-tag.nature { background: #e8eaed; color: #202124; }
+.journal-tag.nphys { background: #e8f5e9; color: #1b5e20; }
+.journal-tag.natelectron { background: #fff3e0; color: #e65100; }
+.journal-tag.natsensors { background: #e0f2f1; color: #004d40; }
+.journal-tag.ncomms { background: #ede7f6; color: #4527a0; }
+.journal-tag.npjqi { background: #f3e5f5; color: #6a1b9a; }
 
 .article-card h3 { font-size: 1.1rem; margin-bottom: 0.5rem; line-height: 1.4; }
 .article-card h3 a { color: #1a73e8; text-decoration: none; }
@@ -124,7 +130,7 @@ body {
 <div class="header">
   <div class="container">
     <h1>Quantum Paper Daily Digest</h1>
-    <p>Nature Photonics &amp; Nature Nanotechnology &mdash; Quantum Articles</p>
+    <p>Nature portfolio journals &mdash; Quantum Articles</p>
   </div>
 </div>
 
@@ -154,9 +160,15 @@ body {
     <!-- Row 3: Journal -->
     <div class="filter-row">
       <span class="filter-label">Journal:</span>
-      <label><input type="radio" name="journal" value="both" checked> Both</label>
+      <label><input type="radio" name="journal" value="both" checked> All</label>
+      <label><input type="radio" name="journal" value="Nature"> Nature</label>
       <label><input type="radio" name="journal" value="Nature Photonics"> Nature Photonics</label>
       <label><input type="radio" name="journal" value="Nature Nanotechnology"> Nature Nanotechnology</label>
+      <label><input type="radio" name="journal" value="Nature Physics"> Nature Physics</label>
+      <label><input type="radio" name="journal" value="Nature Electronics"> Nature Electronics</label>
+      <label><input type="radio" name="journal" value="Nature Sensors"> Nature Sensors</label>
+      <label><input type="radio" name="journal" value="Nature Communications"> Nature Communications</label>
+      <label><input type="radio" name="journal" value="npj Quantum Information"> npj Quantum Information</label>
     </div>
 
     <!-- Row 4: Article type -->
@@ -203,6 +215,16 @@ let customStart = '';
 let customEnd = '';
 let subJournal = 'all';       // sub-filter journal
 const ARTICLE_TYPES = ['Research Article', 'Review Article', 'Other'];
+const JOURNAL_CLASSES = {
+  'Nature': 'nature',
+  'Nature Photonics': 'nphoton',
+  'Nature Nanotechnology': 'nnano',
+  'Nature Physics': 'nphys',
+  'Nature Electronics': 'natelectron',
+  'Nature Sensors': 'natsensors',
+  'Nature Communications': 'ncomms',
+  'npj Quantum Information': 'npjqi',
+};
 let subTypes = ['Research Article', 'Review Article']; // 'News & Comment' disabled
 
 // ---- Init ----
@@ -314,6 +336,10 @@ function typeDisplayName(t) {
   return t || 'Unknown';
 }
 
+function journalClassName(journal) {
+  return JOURNAL_CLASSES[journal] || 'nature';
+}
+
 // ---- Fetch ----
 async function fetchArticles() {
   const btn = document.getElementById('fetchBtn');
@@ -327,6 +353,13 @@ async function fetchArticles() {
   // Collect selected article types
   const typeChecks = document.querySelectorAll('input[name="artype"]:checked');
   const selectedTypes = Array.from(typeChecks).map(c => c.value);
+  if (!selectedTypes.length) {
+    document.getElementById('content').innerHTML =
+      '<div class="empty-state">Select at least one article type.</div>';
+    btn.disabled = false;
+    btn.textContent = 'Fetch Articles';
+    return;
+  }
 
   const journal = document.querySelector('input[name="journal"]:checked').value;
   const startVal = document.getElementById('dateStart').value;
@@ -335,6 +368,7 @@ async function fetchArticles() {
   let url = BASE + '/api/fetch?journal=' + encodeURIComponent(journal)
     + '&filter=all'
     + '&article_type=all'
+    + '&types=' + encodeURIComponent(selectedTypes.join(','))
     + '&mode=keyword';
 
   if (customStart && customEnd) {
@@ -404,11 +438,10 @@ async function fetchArticles() {
     window._lastMeta = d;  // store for sub-filter re-renders
     refreshDisplay();
 
-    // Show toggle button only if there's a difference
-    if (allArticles.length !== quantumArticles.length) {
-      updateToggleBtn();
-      document.getElementById('toggleBtn').style.display = 'inline-block';
-    }
+    // Keep the toggle visible for a consistent workflow, even when all results
+    // are already quantum-related.
+    updateToggleBtn();
+    document.getElementById('toggleBtn').style.display = 'inline-block';
 
   } catch(e) {
     document.getElementById('content').innerHTML =
@@ -525,11 +558,8 @@ function renderArticles(articles, meta) {
 
   // ---- Sub-filter bar (always visible, based on base set not filtered) ----
   const baseArticles = getBaseArticles();
-  const isNatPhoton = baseArticles.some(a => a.journal === 'Nature Photonics');
-  const isNatNano = baseArticles.some(a => a.journal === 'Nature Nanotechnology');
+  const journals = Array.from(new Set(baseArticles.map(a => a.journal).filter(Boolean))).sort();
   const selAll = subJournal === 'all' ? 'selected' : '';
-  const selPhoton = subJournal === 'Nature Photonics' ? 'selected' : '';
-  const selNano = subJournal === 'Nature Nanotechnology' ? 'selected' : '';
   const chkRes = subTypes.includes('Research Article') ? 'checked' : '';
   const chkRev = subTypes.includes('Review Article') ? 'checked' : '';
   const chkOther = subTypes.includes('Other') ? 'checked' : '';
@@ -548,8 +578,10 @@ function renderArticles(articles, meta) {
   html += '<span style="font-weight:600">Journal:</span>';
   html += '<select id="subJournal" onchange="onSubJournalChange()" style="padding:0.25rem;border:1px solid #ccc;border-radius:4px;font-size:0.85rem">';
   html += '<option value="all" ' + selAll + '>All Journals</option>';
-  if (isNatPhoton) html += '<option value="Nature Photonics" ' + selPhoton + '>Nature Photonics</option>';
-  if (isNatNano) html += '<option value="Nature Nanotechnology" ' + selNano + '>Nature Nanotechnology</option>';
+  journals.forEach(j => {
+    const selected = subJournal === j ? 'selected' : '';
+    html += '<option value="' + escapeHTML(j) + '" ' + selected + '>' + escapeHTML(j) + '</option>';
+  });
   html += '</select>';
   // Type checkboxes
   html += '<span style="font-weight:600;margin-left:0.5rem">Type:</span>';
@@ -575,7 +607,7 @@ function renderArticles(articles, meta) {
     html += '<div class="empty-state" style="padding:1.5rem">No articles match the current sub-filters.<br><small>Try adjusting the Journal or Type filters above.</small></div>';
   } else {
     articles.forEach((a, i) => {
-    const journalClass = a.journal === 'Nature Photonics' ? 'nphoton' : 'nnano';
+    const journalClass = journalClassName(a.journal);
     const pubDate = (a.published || '').slice(0, 10);
     const authors = (a.authors || []).join(', ');
 

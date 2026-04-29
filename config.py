@@ -12,8 +12,14 @@ ARTICLES_DIR.mkdir(exist_ok=True)
 REPORTS_DIR.mkdir(exist_ok=True)
 
 JOURNALS = {
+    "Nature": "https://www.nature.com/nature.rss",
     "Nature Photonics": "https://www.nature.com/nphoton.rss",
     "Nature Nanotechnology": "https://www.nature.com/nnano.rss",
+    "Nature Physics": "https://www.nature.com/nphys.rss",
+    "Nature Electronics": "https://www.nature.com/natelectron.rss",
+    "Nature Sensors": "https://www.nature.com/natsensors.rss",
+    "Nature Communications": "https://www.nature.com/ncomms.rss",
+    "npj Quantum Information": "https://www.nature.com/npjqi.rss",
 }
 
 QUANTUM_KEYWORDS = [

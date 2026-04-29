@@ -2,7 +2,7 @@ import sys
 import time
 from collections import defaultdict
 
-from config import LOOKBACK_DAYS
+from config import JOURNALS, LOOKBACK_DAYS
 from auth import authenticate
 from fetcher import fetch_articles, download_fulltext
 from summarizer import summarize_articles
@@ -12,7 +12,7 @@ from report import generate_report
 def main():
     print("=" * 60)
     print("  Quantum Paper Daily Digest")
-    print(f"  Journals: Nature Photonics, Nature Nanotechnology")
+    print(f"  Journals: {', '.join(JOURNALS)}")
     print(f"  Lookback: {LOOKBACK_DAYS} days")
     print("=" * 60)
 

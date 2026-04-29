@@ -4,7 +4,7 @@ from pathlib import Path
 
 import markdown as md_lib
 
-from config import REPORTS_DIR
+from config import JOURNALS, REPORTS_DIR
 
 CSS = """
 <style>
@@ -31,7 +31,7 @@ def _build_markdown(articles_by_date, date_str):
     lines = [
         f"# 量子论文日报 — {date_str}",
         "",
-        f"> 自动抓取自 **Nature Photonics** 和 **Nature Nanotechnology**，共 {sum(len(v) for v in articles_by_date.values())} 篇量子相关文章。",
+        f"> 自动抓取自 {', '.join(f'**{j}**' for j in JOURNALS)}，共 {sum(len(v) for v in articles_by_date.values())} 篇量子相关文章。",
         "",
         "---",
         "",

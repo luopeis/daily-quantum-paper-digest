@@ -79,8 +79,9 @@ def api_fetch():
     """Fetch quantum-related articles from RSS feeds.
 
     Query params:
-      journal - "Nature Photonics", "Nature Nanotechnology", or "both" (default)
+      journal - configured journal name or "both" for all journals (default)
       filter  - "all" to return all articles, "quantum" for filtered (default)
+      types   - comma-separated article types requested by the UI
       mode    - "keyword" (default) or "llm" (only used when filter=quantum)
       days    - 3, 7, 30 (shortcut, default 3)
       start   - YYYY-MM-DD (custom range, overrides days)
@@ -91,6 +92,7 @@ def api_fetch():
     journal_filter = request.args.get("journal", "both")
     article_filter = request.args.get("filter", "all")  # "all" or "quantum"
     article_type = request.args.get("article_type", "all")
+    types_param = request.args.get("types", "")
     mode = request.args.get("mode", "keyword")
     days = request.args.get("days", type=int)
     start_str = request.args.get("start", "")
@@ -113,6 +115,46 @@ def api_fetch():
         k: v for k, v in JOURNALS.items()
         if journal_filter == "both" or k == journal_filter
     }
+
+    requested_types = _parse_requested_types(article_type, types_param)
+
+    # Fast path: when the user only wants confirmed Article/Review records, use
+    # Nature's official type-filtered listing pages and avoid scanning all Other
+    # content. This preserves type accuracy and skips abstract extraction for
+    # irrelevant article types.
+    if requested_types and requested_types <= {"Research Article", "Review Article"}:
+        raw_articles = []
+        try:
+            from springer_api import (
+                search_nature_listing_articles,
+                supplement_with_crossref_candidates,
+                fill_missing_summaries,
+            )
+            type_session = requests.Session()
+            type_session.headers.update({
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+            })
+            _load_cookies(type_session)
+
+            for jn in active_journals:
+                journal_articles = search_nature_listing_articles(
+                    jn, cutoff_start, cutoff_end, requested_types
+                )
+                journal_articles = supplement_with_crossref_candidates(
+                    jn, cutoff_start, cutoff_end, journal_articles, requested_types,
+                    auth_session=type_session,
+                )
+                raw_articles.extend(journal_articles)
+
+            raw_articles = fill_missing_summaries(raw_articles, auth_session=type_session)
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            print(f"[api/fetch] Nature listing fast path unavailable: {e}")
+
+        return _build_fetch_response(
+            raw_articles, article_filter, mode, article_type, requested_types
+        )
 
     # Source 1: RSS feeds (fast, covers last ~2 weeks)
     raw_articles = []
@@ -207,7 +249,6 @@ def api_fetch():
     # Correct article types via Nature page metadata (most accurate: citation_article_type)
     try:
         from springer_api import correct_article_types
-        from auth import _load_cookies
         type_session = requests.Session()
         type_session.headers.update({
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
@@ -263,6 +304,62 @@ def api_fetch():
         "filter": article_filter,
         "mode": mode,
         "article_type": article_type,
+        "total_parsed": len(raw_articles),
+        "sources": source_counts,
+        "types": type_counts,
+    })
+
+
+def _parse_requested_types(article_type, types_param):
+    valid = {"Research Article", "Review Article", "Other"}
+    if article_type != "all":
+        return {article_type} if article_type in valid else set()
+    if not types_param:
+        return set()
+    return {t.strip() for t in types_param.split(",") if t.strip() in valid}
+
+
+def _build_fetch_response(raw_articles, article_filter, mode, article_type, requested_types=None):
+    if article_filter == "all":
+        results = raw_articles
+    elif mode == "llm" and raw_articles:
+        results = _llm_filter(raw_articles)
+    else:
+        results = [a for a in raw_articles if _match_quantum(f"{a['title']} {a['summary']}")]
+
+    seen_dois = set()
+    deduped = []
+    for a in results:
+        doi = a.get("doi", "")
+        if doi and doi not in seen_dois:
+            seen_dois.add(doi)
+            deduped.append(a)
+
+    for a in deduped:
+        a["is_quantum"] = _match_quantum(f"{a['title']} {a['summary']}")
+
+    if article_type != "all":
+        deduped = [a for a in deduped if a.get("article_type") == article_type]
+    elif requested_types:
+        deduped = [a for a in deduped if a.get("article_type") in requested_types]
+
+    deduped.sort(key=lambda a: a.get("published", ""), reverse=True)
+
+    source_counts = {}
+    type_counts = {}
+    for a in deduped:
+        src = a.get("source", "unknown")
+        source_counts[src] = source_counts.get(src, 0) + 1
+        t = a.get("article_type", "Other")
+        type_counts[t] = type_counts.get(t, 0) + 1
+
+    return jsonify({
+        "articles": deduped,
+        "count": len(deduped),
+        "filter": article_filter,
+        "mode": mode,
+        "article_type": article_type,
+        "selected_types": sorted(requested_types or []),
         "total_parsed": len(raw_articles),
         "sources": source_counts,
         "types": type_counts,
@@ -686,8 +783,14 @@ def _build_pdf_filename(article):
     """Build filename: JournalAbbv_TitleFirstWords_Group.pdf"""
     # Journal abbreviation
     journal_abbr = {
+        "Nature": "Nature",
         "Nature Photonics": "NatPhoton",
         "Nature Nanotechnology": "NatNano",
+        "Nature Physics": "NatPhys",
+        "Nature Electronics": "NatElectron",
+        "Nature Sensors": "NatSensors",
+        "Nature Communications": "NatComms",
+        "npj Quantum Information": "npjQI",
     }.get(article.get("journal", ""), "Nature")
 
     # Title: take first 5-8 words, remove special chars
