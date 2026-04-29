@@ -79,7 +79,8 @@ def api_fetch():
     """Fetch quantum-related articles from RSS feeds.
 
     Query params:
-      journal - configured journal name or "both" for all journals (default)
+      journal  - configured journal name or "both" for all journals (legacy)
+      journals - comma-separated configured journal names; overrides journal
       filter  - "all" to return all articles, "quantum" for filtered (default)
       types   - comma-separated article types requested by the UI
       mode    - "keyword" (default) or "llm" (only used when filter=quantum)
@@ -89,7 +90,7 @@ def api_fetch():
     """
     from datetime import timezone as tz, timedelta as td
 
-    journal_filter = request.args.get("journal", "both")
+    journal_values = request.args.getlist("journals") or request.args.getlist("journal") or ["both"]
     article_filter = request.args.get("filter", "all")  # "all" or "quantum"
     article_type = request.args.get("article_type", "all")
     types_param = request.args.get("types", "")
@@ -110,11 +111,12 @@ def api_fetch():
         cutoff_end = datetime.now(tz.utc) + td(days=1)
         cutoff_start = cutoff_end - td(days=d + 1)  # +1 to include today
 
-    # Filter journals
-    active_journals = {
-        k: v for k, v in JOURNALS.items()
-        if journal_filter == "both" or k == journal_filter
-    }
+    active_journals = _parse_requested_journals(journal_values)
+    if not active_journals:
+        return jsonify({
+            "error": "No valid journals selected.",
+            "valid_journals": list(JOURNALS.keys()),
+        }), 400
 
     requested_types = _parse_requested_types(article_type, types_param)
 
@@ -153,7 +155,8 @@ def api_fetch():
             print(f"[api/fetch] Nature listing fast path unavailable: {e}")
 
         return _build_fetch_response(
-            raw_articles, article_filter, mode, article_type, requested_types
+            raw_articles, article_filter, mode, article_type, requested_types,
+            selected_journals=list(active_journals.keys()),
         )
 
     # Source 1: RSS feeds (fast, covers last ~2 weeks)
@@ -304,6 +307,7 @@ def api_fetch():
         "filter": article_filter,
         "mode": mode,
         "article_type": article_type,
+        "selected_journals": list(active_journals.keys()),
         "total_parsed": len(raw_articles),
         "sources": source_counts,
         "types": type_counts,
@@ -319,7 +323,22 @@ def _parse_requested_types(article_type, types_param):
     return {t.strip() for t in types_param.split(",") if t.strip() in valid}
 
 
-def _build_fetch_response(raw_articles, article_filter, mode, article_type, requested_types=None):
+def _parse_requested_journals(journal_values):
+    tokens = []
+    for raw in journal_values:
+        for part in str(raw).split(","):
+            value = part.strip()
+            if value:
+                tokens.append(value)
+
+    if not tokens or any(t.lower() in {"both", "all"} for t in tokens):
+        return dict(JOURNALS)
+
+    selected = set(tokens)
+    return {name: url for name, url in JOURNALS.items() if name in selected}
+
+
+def _build_fetch_response(raw_articles, article_filter, mode, article_type, requested_types=None, selected_journals=None):
     if article_filter == "all":
         results = raw_articles
     elif mode == "llm" and raw_articles:
@@ -360,6 +379,7 @@ def _build_fetch_response(raw_articles, article_filter, mode, article_type, requ
         "mode": mode,
         "article_type": article_type,
         "selected_types": sorted(requested_types or []),
+        "selected_journals": selected_journals or [],
         "total_parsed": len(raw_articles),
         "sources": source_counts,
         "types": type_counts,

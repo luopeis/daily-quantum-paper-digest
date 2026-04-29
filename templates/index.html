@@ -32,6 +32,8 @@ body {
 .filter-row:last-child { margin-bottom: 0; }
 .filter-label { font-weight: 600; font-size: 0.9rem; min-width: 60px; }
 .filter-row label { cursor: pointer; font-size: 0.9rem; white-space: nowrap; }
+.journal-options { display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; }
+.journal-options .journal-all { font-weight: 600; }
 
 .btn {
   padding: 0.6rem 1.4rem; border: none; border-radius: 6px;
@@ -160,15 +162,17 @@ body {
     <!-- Row 3: Journal -->
     <div class="filter-row">
       <span class="filter-label">Journal:</span>
-      <label><input type="radio" name="journal" value="both" checked> All</label>
-      <label><input type="radio" name="journal" value="Nature"> Nature</label>
-      <label><input type="radio" name="journal" value="Nature Photonics"> Nature Photonics</label>
-      <label><input type="radio" name="journal" value="Nature Nanotechnology"> Nature Nanotechnology</label>
-      <label><input type="radio" name="journal" value="Nature Physics"> Nature Physics</label>
-      <label><input type="radio" name="journal" value="Nature Electronics"> Nature Electronics</label>
-      <label><input type="radio" name="journal" value="Nature Sensors"> Nature Sensors</label>
-      <label><input type="radio" name="journal" value="Nature Communications"> Nature Communications</label>
-      <label><input type="radio" name="journal" value="npj Quantum Information"> npj Quantum Information</label>
+      <div class="journal-options">
+        <label class="journal-all"><input type="checkbox" id="journalAll" checked onchange="onJournalAllChange()"> All</label>
+        <label><input type="checkbox" name="journal" value="Nature" checked onchange="onJournalChoiceChange()"> Nature</label>
+        <label><input type="checkbox" name="journal" value="Nature Photonics" checked onchange="onJournalChoiceChange()"> Nature Photonics</label>
+        <label><input type="checkbox" name="journal" value="Nature Nanotechnology" checked onchange="onJournalChoiceChange()"> Nature Nanotechnology</label>
+        <label><input type="checkbox" name="journal" value="Nature Physics" checked onchange="onJournalChoiceChange()"> Nature Physics</label>
+        <label><input type="checkbox" name="journal" value="Nature Electronics" checked onchange="onJournalChoiceChange()"> Nature Electronics</label>
+        <label><input type="checkbox" name="journal" value="Nature Sensors" checked onchange="onJournalChoiceChange()"> Nature Sensors</label>
+        <label><input type="checkbox" name="journal" value="Nature Communications" checked onchange="onJournalChoiceChange()"> Nature Communications</label>
+        <label><input type="checkbox" name="journal" value="npj Quantum Information" checked onchange="onJournalChoiceChange()"> npj Quantum Information</label>
+      </div>
     </div>
 
     <!-- Row 4: Article type -->
@@ -267,6 +271,21 @@ function onModeChange() {
   currentMode = document.querySelector('input[name="mode"]:checked').value;
 }
 
+function onJournalAllChange() {
+  const checked = document.getElementById('journalAll').checked;
+  document.querySelectorAll('input[name="journal"]').forEach(c => {
+    c.checked = checked;
+  });
+}
+
+function onJournalChoiceChange() {
+  const choices = Array.from(document.querySelectorAll('input[name="journal"]'));
+  const checkedCount = choices.filter(c => c.checked).length;
+  const all = document.getElementById('journalAll');
+  all.checked = checkedCount === choices.length;
+  all.indeterminate = checkedCount > 0 && checkedCount < choices.length;
+}
+
 // ---- Login ----
 async function checkLogin() {
   try {
@@ -361,11 +380,20 @@ async function fetchArticles() {
     return;
   }
 
-  const journal = document.querySelector('input[name="journal"]:checked').value;
+  const journalChecks = document.querySelectorAll('input[name="journal"]:checked');
+  const selectedJournals = Array.from(journalChecks).map(c => c.value);
+  if (!selectedJournals.length) {
+    document.getElementById('content').innerHTML =
+      '<div class="empty-state">Select at least one journal.</div>';
+    btn.disabled = false;
+    btn.textContent = 'Fetch Articles';
+    return;
+  }
+
   const startVal = document.getElementById('dateStart').value;
   const endVal = document.getElementById('dateEnd').value;
 
-  let url = BASE + '/api/fetch?journal=' + encodeURIComponent(journal)
+  let url = BASE + '/api/fetch?journals=' + encodeURIComponent(selectedJournals.join(','))
     + '&filter=all'
     + '&article_type=all'
     + '&types=' + encodeURIComponent(selectedTypes.join(','))
