@@ -164,6 +164,7 @@ body {
       <span class="filter-label">Type:</span>
       <label><input type="checkbox" name="artype" value="Research Article" checked> Research</label>
       <label><input type="checkbox" name="artype" value="Review Article" checked> Review</label>
+      <label><input type="checkbox" name="artype" value="Other"> Other</label>
       <!-- <label><input type="checkbox" name="artype" value="News & Comment" checked> News & Views</label> -->
     </div>
 
@@ -201,6 +202,7 @@ let currentDays = 3;
 let customStart = '';
 let customEnd = '';
 let subJournal = 'all';       // sub-filter journal
+const ARTICLE_TYPES = ['Research Article', 'Review Article', 'Other'];
 let subTypes = ['Research Article', 'Review Article']; // 'News & Comment' disabled
 
 // ---- Init ----
@@ -299,6 +301,7 @@ function escapeHTML(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').rep
 function typeBadgeStyle(t) {
   if (t === 'Research Article') return 'background:#e3f2fd;color:#0d47a1';
   if (t === 'Review Article') return 'background:#fce4ec;color:#880e4f';
+  if (t === 'Other') return 'background:#f1f3f4;color:#3c4043';
   // if (t === 'News & Comment') return 'background:#fff3e0;color:#e65100';  // News disabled
   return 'background:#eee';
 }
@@ -306,6 +309,7 @@ function typeBadgeStyle(t) {
 function typeDisplayName(t) {
   if (t === 'Research Article') return 'Research';
   if (t === 'Review Article') return 'Review';
+  if (t === 'Other') return 'Other';
   // if (t === 'News & Comment') return 'News & Views';  // News disabled
   return t || 'Unknown';
 }
@@ -347,7 +351,7 @@ async function fetchArticles() {
 
     // Filter by selected article types (client-side)
     let articles = (d.articles || []).filter(a => {
-      const t = a.article_type || 'Research Article';
+      const t = a.article_type || 'Other';
       return selectedTypes.includes(t);
     });
 
@@ -448,8 +452,8 @@ function applySubFilters() {
     articles = articles.filter(a => a.journal === subJournal);
   }
   // Type filter
-  if (subTypes.length < 2) {  // was 3 when News was enabled
-    articles = articles.filter(a => subTypes.includes(a.article_type || 'Research Article'));
+  if (subTypes.length < ARTICLE_TYPES.length) {
+    articles = articles.filter(a => subTypes.includes(a.article_type || 'Other'));
   }
   return articles;
 }
@@ -528,6 +532,7 @@ function renderArticles(articles, meta) {
   const selNano = subJournal === 'Nature Nanotechnology' ? 'selected' : '';
   const chkRes = subTypes.includes('Research Article') ? 'checked' : '';
   const chkRev = subTypes.includes('Review Article') ? 'checked' : '';
+  const chkOther = subTypes.includes('Other') ? 'checked' : '';
   // const chkNews = subTypes.includes('News & Comment') ? 'checked' : '';  // News disabled
   const totalAll = baseArticles.length;
   const totalFiltered = articles.length;
@@ -550,6 +555,7 @@ function renderArticles(articles, meta) {
   html += '<span style="font-weight:600;margin-left:0.5rem">Type:</span>';
   html += '<label style="cursor:pointer;font-size:0.85rem"><input type="checkbox" name="subtype" value="Research Article" ' + chkRes + ' onchange="onSubTypeChange()"> Research</label>';
   html += '<label style="cursor:pointer;font-size:0.85rem"><input type="checkbox" name="subtype" value="Review Article" ' + chkRev + ' onchange="onSubTypeChange()"> Review</label>';
+  html += '<label style="cursor:pointer;font-size:0.85rem"><input type="checkbox" name="subtype" value="Other" ' + chkOther + ' onchange="onSubTypeChange()"> Other</label>';
   // html += '<label style="cursor:pointer;font-size:0.85rem"><input type="checkbox" name="subtype" value="News & Comment" ' + chkNews + ' onchange="onSubTypeChange()"> News & Views</label>';
   // Download button
   html += '<button class="btn btn-success btn-sm" id="dlDisplayedBtn" onclick="downloadDisplayedPDFs()" style="margin-left:auto">Download All (' + totalFiltered + ')</button>';

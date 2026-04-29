@@ -64,11 +64,12 @@ def fetch_articles(days=None):
             try:
                 pub_date = datetime(*entry.published_parsed[:6], tzinfo=timezone.utc)
             except Exception:
-                raw_date = entry.get("dc_date", "") or entry.get("published", "") or entry.get("updated", "")
-                for fmt in ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%SZ"):
+                try:
+                    pub_date = datetime(*entry.updated_parsed[:6], tzinfo=timezone.utc)
+                except Exception:
+                    raw_date = entry.get("updated", "") or entry.get("dc_date", "") or entry.get("published", "")
                     try:
                         pub_date = datetime.strptime(raw_date[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
-                        break
                     except Exception:
                         pub_date = None
 

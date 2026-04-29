@@ -132,11 +132,14 @@ def api_fetch():
             try:
                 pub_date = datetime(*entry.published_parsed[:6], tzinfo=tz.utc)
             except Exception:
-                raw = entry.get("dc_date", "") or entry.get("published", "")
                 try:
-                    pub_date = datetime.strptime(raw[:10], "%Y-%m-%d").replace(tzinfo=tz.utc)
+                    pub_date = datetime(*entry.updated_parsed[:6], tzinfo=tz.utc)
                 except Exception:
-                    pub_date = None
+                    raw = entry.get("updated", "") or entry.get("dc_date", "") or entry.get("published", "")
+                    try:
+                        pub_date = datetime.strptime(raw[:10], "%Y-%m-%d").replace(tzinfo=tz.utc)
+                    except Exception:
+                        pub_date = None
 
             # Date filter: skip articles without parsed date OR outside range
             if pub_date is None or not (cutoff_start <= pub_date < cutoff_end):
@@ -152,7 +155,7 @@ def api_fetch():
             if "review" in title_lower or "review" in summary_lower:
                 rss_type = "Review Article"
             else:
-                rss_type = "Research Article"
+                rss_type = "Other"
 
             raw_articles.append({
                 "doi": doi,
@@ -168,28 +171,30 @@ def api_fetch():
                 "article_type": rss_type,
             })
 
-    # Source 2: Springer Nature API (covers historical date range)
+    # Source 2: CrossRef API (backs up RSS, always used)
     api_articles = []
     try:
         from springer_api import search_articles as api_search, filter_quantum_keyword
         start_str = cutoff_start.strftime("%Y-%m-%d")
-        end_str = (cutoff_end - td(days=1)).strftime("%Y-%m-%d")
+        # Extend end date by 1 day for CrossRef until-pub-date boundary safety
+        end_str = cutoff_end.strftime("%Y-%m-%d")
         api_raw = []
         for jn in active_journals:
             api_raw.extend(api_search(jn, start_str, end_str))
-        # API returns all articles; we need raw for both keyword and llm modes
+        # Filter CrossRef results to user's date range (CrossRef filter is day-granular)
         for a in api_raw:
             a.setdefault("explanation", None)
-            a.setdefault("source", "springer_api")
-        api_articles = api_raw
+            a.setdefault("source", "crossref")
+        api_articles = [
+            a for a in api_raw
+            if a.get("published") and cutoff_start <= datetime.fromisoformat(a["published"]) < cutoff_end
+        ]
     except Exception as e:
         import traceback
         traceback.print_exc()
-        print(f"[api/fetch] Springer API unavailable: {e}")
+        print(f"[api/fetch] CrossRef unavailable: {e}")
 
-    # Merge, dedup by DOI — prefer API for article_type (more accurate genre data)
-    # Build lookup for API articles
-    api_by_doi = {a["doi"]: a for a in api_articles if a.get("doi")}
+    # Merge, dedup by DOI — RSS wins (has abstracts), CrossRef fills gaps
     seen_dois = set()
     merged = []
     for a in raw_articles + api_articles:
@@ -197,11 +202,6 @@ def api_fetch():
         if not doi or doi in seen_dois:
             continue
         seen_dois.add(doi)
-        # API has more accurate genre data — use its type for RSS articles too
-        if a.get("source") == "rss" and doi in api_by_doi:
-            api_type = api_by_doi[doi].get("article_type", "")
-            if api_type:
-                a["article_type"] = api_type
         merged.append(a)
 
     # Correct article types via Nature page metadata (most accurate: citation_article_type)
@@ -217,9 +217,9 @@ def api_fetch():
     except Exception as e:
         print(f"[api/fetch] Type correction skipped: {e}")
 
-    # Keep only the 2 desired article types (News & Comment disabled)
-    ALLOWED_TYPES = {"Research Article", "Review Article"}  # "News & Comment" disabled
-    merged = [a for a in merged if not a.get("_excluded") and a.get("article_type") in ALLOWED_TYPES]
+    # Keep confirmed Article/Review plus everything else as Other for auditing.
+    ALLOWED_TYPES = {"Research Article", "Review Article", "Other"}
+    merged = [a for a in merged if a.get("article_type") in ALLOWED_TYPES]
 
     raw_articles = merged
 
@@ -249,7 +249,7 @@ def api_fetch():
 
     deduped.sort(key=lambda a: a["published"], reverse=True)
     # Statistics
-    source_counts = {"rss": 0, "springer_api": 0}
+    source_counts = {"rss": 0, "crossref": 0}
     type_counts = {}
     for a in deduped:
         src = a.get("source", "rss")
@@ -364,7 +364,10 @@ def api_download_all_pdfs():
                 try:
                     pub = datetime(*entry.published_parsed[:6], tzinfo=tz.utc)
                 except Exception:
-                    continue
+                    try:
+                        pub = datetime(*entry.updated_parsed[:6], tzinfo=tz.utc)
+                    except Exception:
+                        continue
                 if pub < cutoff:
                     continue
 
