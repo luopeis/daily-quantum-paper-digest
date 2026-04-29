@@ -1,0 +1,6 @@
+.env
+articles/*.txt
+articles/*.pdf
+reports/*
+__pycache__/
+*.pyc

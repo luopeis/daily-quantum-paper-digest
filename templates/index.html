@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quantum Paper Daily Digest</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background: #f0f2f5; color: #222; line-height: 1.6;
+}
+.container { max-width: 1000px; margin: 0 auto; padding: 1.5rem; }
+
+/* Header */
+.header {
+  background: linear-gradient(135deg, #1a237e, #283593);
+  color: white; padding: 2rem 0; text-align: center;
+}
+.header h1 { font-size: 1.8rem; margin-bottom: 0.3rem; }
+.header p { opacity: 0.85; font-size: 0.95rem; }
+
+/* Filter panel */
+.filter-panel {
+  background: white; border-radius: 10px; padding: 1.2rem 1.5rem;
+  margin: 1.5rem 0; box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+}
+.filter-row {
+  display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap;
+  margin-bottom: 0.8rem;
+}
+.filter-row:last-child { margin-bottom: 0; }
+.filter-label { font-weight: 600; font-size: 0.9rem; min-width: 60px; }
+.filter-row label { cursor: pointer; font-size: 0.9rem; white-space: nowrap; }
+
+.btn {
+  padding: 0.6rem 1.4rem; border: none; border-radius: 6px;
+  font-size: 0.95rem; cursor: pointer; font-weight: 500;
+  transition: all 0.2s;
+}
+.btn-primary { background: #1a73e8; color: white; }
+.btn-primary:hover { background: #1557b0; }
+.btn-secondary { background: #5f6368; color: white; }
+.btn-secondary:hover { background: #3c4043; }
+.btn-success { background: #0d904f; color: white; }
+.btn-success:hover { background: #0a703e; }
+.btn-outline { background: white; color: #1a73e8; border: 1.5px solid #1a73e8; }
+.btn-outline:hover { background: #e8f0fe; }
+.btn-toggle { background: white; color: #e65100; border: 1.5px solid #e65100; }
+.btn-toggle:hover { background: #fff3e0; }
+.btn-toggle.all { background: white; color: #1a73e8; border: 1.5px solid #1a73e8; }
+.btn-toggle.all:hover { background: #e8f0fe; }
+.btn-sm { padding: 0.35rem 0.8rem; font-size: 0.82rem; }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.login-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+.login-dot.on { background: #0d904f; }
+.login-dot.off { background: #d93025; }
+
+/* Cards */
+.article-card {
+  background: white; border-radius: 10px; padding: 1.5rem;
+  margin-bottom: 1.2rem; box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+  border-left: 4px solid #1a73e8;
+}
+.article-card .journal-tag {
+  display: inline-block; font-size: 0.75rem; padding: 0.15rem 0.5rem;
+  border-radius: 4px; font-weight: 600; margin-bottom: 0.5rem;
+}
+.journal-tag.nphoton { background: #e3f2fd; color: #0d47a1; }
+.journal-tag.nnano { background: #fce4ec; color: #880e4f; }
+
+.article-card h3 { font-size: 1.1rem; margin-bottom: 0.5rem; line-height: 1.4; }
+.article-card h3 a { color: #1a73e8; text-decoration: none; }
+.article-card h3 a:hover { text-decoration: underline; }
+
+.meta { font-size: 0.82rem; color: #666; margin-bottom: 0.8rem; }
+.meta span { margin-right: 1.2rem; }
+
+.section-label { font-weight: 600; color: #1a237e; font-size: 0.85rem;
+  margin: 0.8rem 0 0.3rem 0; }
+
+.abstract { color: #444; font-size: 0.9rem; background: #fafafa;
+  padding: 0.8rem 1rem; border-radius: 6px; margin: 0.5rem 0; }
+
+.explanation { color: #222; font-size: 0.9rem; background: #f3e5f5;
+  padding: 0.8rem 1rem; border-radius: 6px; margin: 0.5rem 0;
+  line-height: 1.7; }
+
+.actions { display: flex; gap: 0.5rem; margin-top: 1rem; flex-wrap: wrap; }
+
+/* Loading */
+.spinner {
+  width: 24px; height: 24px; border: 3px solid #ddd;
+  border-top-color: #1a73e8; border-radius: 50%; animation: spin 0.8s linear infinite;
+  margin: 1rem auto;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Info bar */
+.info-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 0.5rem; padding: 0.5rem 0;
+}
+.info-bar p { color: #666; font-size: 0.85rem; }
+
+/* Messages */
+.empty-state { text-align: center; padding: 3rem; color: #888; }
+.toast {
+  position: fixed; top: 1rem; right: 1rem; padding: 0.8rem 1.2rem;
+  border-radius: 6px; color: white; font-size: 0.9rem; z-index: 999;
+  animation: fadein 0.3s; max-width: 400px;
+}
+.toast.info { background: #1a73e8; }
+.toast.success { background: #0d904f; }
+.toast.error { background: #d93025; }
+@keyframes fadein { from { opacity: 0; transform: translateY(-10px); } }
+
+.explanation h2, .explanation h3 { font-size: 0.95rem; margin: 0.6rem 0 0.3rem; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="container">
+    <h1>Quantum Paper Daily Digest</h1>
+    <p>Nature Photonics &amp; Nature Nanotechnology &mdash; Quantum Articles</p>
+  </div>
+</div>
+
+<div class="container">
+  <!-- Filter Panel -->
+  <div class="filter-panel">
+    <!-- Row 1: Login status -->
+    <div class="filter-row">
+      <span id="loginStatus" style="display:flex;align-items:center;gap:0.5rem">
+        <span class="login-dot off" id="loginDot"></span>
+        <span id="loginText" style="font-size:0.9rem">Checking login...</span>
+      </span>
+      <button class="btn btn-outline btn-sm" onclick="doLogin()" id="loginBtn">Login via CSTCloud</button>
+    </div>
+
+    <!-- Row 2: Date range -->
+    <div class="filter-row">
+      <span class="filter-label">Date:</span>
+      <button class="btn btn-outline btn-sm date-preset active" onclick="setDatePreset(3, this)">3 Days</button>
+      <button class="btn btn-outline btn-sm date-preset" onclick="setDatePreset(7, this)">7 Days</button>
+      <button class="btn btn-outline btn-sm date-preset" onclick="setDatePreset(30, this)">1 Month</button>
+      <input type="date" id="dateStart" style="padding:0.3rem;border:1px solid #ccc;border-radius:4px;font-size:0.85rem" onchange="onCustomDate()">
+      <span style="font-size:0.85rem">to</span>
+      <input type="date" id="dateEnd" style="padding:0.3rem;border:1px solid #ccc;border-radius:4px;font-size:0.85rem" onchange="onCustomDate()">
+    </div>
+
+    <!-- Row 3: Journal -->
+    <div class="filter-row">
+      <span class="filter-label">Journal:</span>
+      <label><input type="radio" name="journal" value="both" checked> Both</label>
+      <label><input type="radio" name="journal" value="Nature Photonics"> Nature Photonics</label>
+      <label><input type="radio" name="journal" value="Nature Nanotechnology"> Nature Nanotechnology</label>
+    </div>
+
+    <!-- Row 4: Article type -->
+    <div class="filter-row">
+      <span class="filter-label">Type:</span>
+      <label><input type="checkbox" name="artype" value="Research Article" checked> Research</label>
+      <label><input type="checkbox" name="artype" value="Review Article" checked> Review</label>
+      <!-- <label><input type="checkbox" name="artype" value="News & Comment" checked> News & Views</label> -->
+    </div>
+
+    <!-- Row 5: Filter mode -->
+    <div class="filter-row">
+      <span class="filter-label">Mode:</span>
+      <label><input type="radio" name="mode" value="keyword" checked onchange="onModeChange()"> Keyword Match</label>
+      <label><input type="radio" name="mode" value="llm" onchange="onModeChange()"> AI Smart Filter <span style="font-size:0.75rem;color:#888">(slower, more accurate)</span></label>
+    </div>
+
+    <!-- Row 6: Action buttons -->
+    <div class="filter-row" style="justify-content:center;gap:1rem;margin-top:0.5rem">
+      <button class="btn btn-primary" onclick="fetchArticles()" id="fetchBtn" disabled>
+        Fetch Articles
+      </button>
+      <button class="btn btn-toggle" id="toggleBtn" style="display:none" onclick="toggleDisplay()">
+        Show All
+      </button>
+    </div>
+  </div>
+
+  <!-- Results -->
+  <div id="content">
+    <div class="empty-state">Select filters above and click <b>Fetch Articles</b> to get started.</div>
+  </div>
+</div>
+
+<script>
+const BASE = '';
+let allArticles = [];        // all fetched articles
+let quantumArticles = [];    // quantum subset
+let displayMode = 'quantum'; // 'quantum' or 'all'
+let currentMode = 'keyword'; // 'keyword' or 'llm'
+let currentDays = 3;
+let customStart = '';
+let customEnd = '';
+let subJournal = 'all';       // sub-filter journal
+let subTypes = ['Research Article', 'Review Article']; // 'News & Comment' disabled
+
+// ---- Init ----
+async function init() {
+  setDefaultDates();
+  await checkLogin();
+  // Login status determines whether fetch button is enabled
+  // No auto-fetch — user must click the button
+}
+
+function setDefaultDates() {
+  const today = new Date();
+  const start = new Date(today);
+  start.setDate(start.getDate() - currentDays);
+  document.getElementById('dateStart').value = fmtDate(start);
+  document.getElementById('dateEnd').value = fmtDate(today);
+}
+
+function fmtDate(d) {
+  return d.toISOString().slice(0, 10);
+}
+
+function setDatePreset(days, btn) {
+  currentDays = days;
+  customStart = '';
+  customEnd = '';
+  document.querySelectorAll('.date-preset').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  setDefaultDates();
+}
+
+function onCustomDate() {
+  customStart = document.getElementById('dateStart').value;
+  customEnd = document.getElementById('dateEnd').value;
+  currentDays = 0;
+  document.querySelectorAll('.date-preset').forEach(b => b.classList.remove('active'));
+}
+
+function onModeChange() {
+  currentMode = document.querySelector('input[name="mode"]:checked').value;
+}
+
+// ---- Login ----
+async function checkLogin() {
+  try {
+    const r = await fetch(BASE + '/api/login-status');
+    const d = await r.json();
+    const dot = document.getElementById('loginDot');
+    const txt = document.getElementById('loginText');
+    const btn = document.getElementById('fetchBtn');
+    if (d.logged_in) {
+      dot.className = 'login-dot on';
+      txt.textContent = 'Logged in — PDF download available';
+      btn.disabled = false;
+      document.getElementById('loginBtn').textContent = 'Re-login';
+    } else {
+      dot.className = 'login-dot off';
+      txt.textContent = 'Not logged in — PDF download unavailable';
+      btn.disabled = false; // allow fetch even without login
+      document.getElementById('loginBtn').textContent = 'Login via CSTCloud';
+    }
+    return d.logged_in;
+  } catch(e) {
+    document.getElementById('loginText').textContent = 'Status check failed';
+    document.getElementById('fetchBtn').disabled = false; // still allow fetch
+    return false;
+  }
+}
+
+async function doLogin() {
+  showToast('Opening browser for login...', 'info');
+  document.getElementById('loginBtn').disabled = true;
+  try {
+    await fetch(BASE + '/api/login');
+    showToast('Complete login in browser, then wait...', 'info');
+    for (let i = 0; i < 20; i++) {
+      await sleep(2000);
+      const ok = await checkLogin();
+      if (ok) {
+        showToast('Login successful!', 'success');
+        document.getElementById('loginBtn').disabled = false;
+        return;
+      }
+    }
+    showToast('Login may still be in progress.', 'info');
+  } catch(e) {
+    showToast('Login error: ' + e, 'error');
+  }
+  document.getElementById('loginBtn').disabled = false;
+}
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+function escapeHTML(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+// ---- Type badge color ----
+function typeBadgeStyle(t) {
+  if (t === 'Research Article') return 'background:#e3f2fd;color:#0d47a1';
+  if (t === 'Review Article') return 'background:#fce4ec;color:#880e4f';
+  // if (t === 'News & Comment') return 'background:#fff3e0;color:#e65100';  // News disabled
+  return 'background:#eee';
+}
+
+function typeDisplayName(t) {
+  if (t === 'Research Article') return 'Research';
+  if (t === 'Review Article') return 'Review';
+  // if (t === 'News & Comment') return 'News & Views';  // News disabled
+  return t || 'Unknown';
+}
+
+// ---- Fetch ----
+async function fetchArticles() {
+  const btn = document.getElementById('fetchBtn');
+  btn.disabled = true;
+  document.getElementById('content').innerHTML = '<div class="spinner"></div>';
+  document.getElementById('toggleBtn').style.display = 'none';
+
+  // Read mode from radio button
+  currentMode = document.querySelector('input[name="mode"]:checked').value;
+
+  // Collect selected article types
+  const typeChecks = document.querySelectorAll('input[name="artype"]:checked');
+  const selectedTypes = Array.from(typeChecks).map(c => c.value);
+
+  const journal = document.querySelector('input[name="journal"]:checked').value;
+  const startVal = document.getElementById('dateStart').value;
+  const endVal = document.getElementById('dateEnd').value;
+
+  let url = BASE + '/api/fetch?journal=' + encodeURIComponent(journal)
+    + '&filter=all'
+    + '&article_type=all'
+    + '&mode=keyword';
+
+  if (customStart && customEnd) {
+    url += '&start=' + customStart + '&end=' + customEnd;
+  } else {
+    url += '&days=' + currentDays;
+  }
+
+  try {
+    // Step 1: Fetch all articles from RSS/API
+    btn.textContent = 'Fetching articles...';
+    const r = await fetch(url);
+    const d = await r.json();
+
+    // Filter by selected article types (client-side)
+    let articles = (d.articles || []).filter(a => {
+      const t = a.article_type || 'Research Article';
+      return selectedTypes.includes(t);
+    });
+
+    if (!articles.length) {
+      document.getElementById('content').innerHTML =
+        '<div class="empty-state">No articles found matching your criteria.</div>';
+      btn.disabled = false;
+      btn.textContent = 'Fetch Articles';
+      return;
+    }
+
+    // Step 2: If LLM mode, judge each article with AI
+    if (currentMode === 'llm') {
+      btn.textContent = 'AI judging ' + articles.length + ' articles...';
+      document.getElementById('content').innerHTML =
+        '<div class="spinner"></div><p style="text-align:center;color:#666;margin-top:1rem">'
+        + 'DeepSeek is reading ' + articles.length + ' articles one by one...<br>'
+        + '<small>This may take 30-60 seconds</small></p>';
+
+      try {
+        const llmResp = await fetch(BASE + '/api/llm-filter', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(articles),
+        });
+        const llmData = await llmResp.json();
+        articles = llmData.articles || [];
+
+        // Use LLM judgments for quantum split
+        allArticles = articles;
+        quantumArticles = articles.filter(a => a.is_quantum_llm);
+      } catch (llmErr) {
+        // LLM failed — fall back to keyword matching
+        console.error('LLM filter failed, using keyword fallback:', llmErr);
+        allArticles = articles;
+        quantumArticles = articles.filter(a => a.is_quantum);
+      }
+    } else {
+      // Keyword mode: use server-side is_quantum field
+      allArticles = articles;
+      quantumArticles = articles.filter(a => a.is_quantum);
+    }
+
+    // Default display: quantum articles, reset sub-filters
+    displayMode = 'quantum';
+    subJournal = 'all';
+    subTypes = ['Research Article', 'Review Article']; // 'News & Comment' disabled
+
+    d._dateRange = startVal + ' ~ ' + endVal;
+    window._lastMeta = d;  // store for sub-filter re-renders
+    refreshDisplay();
+
+    // Show toggle button only if there's a difference
+    if (allArticles.length !== quantumArticles.length) {
+      updateToggleBtn();
+      document.getElementById('toggleBtn').style.display = 'inline-block';
+    }
+
+  } catch(e) {
+    document.getElementById('content').innerHTML =
+      '<div class="empty-state">Fetch failed: ' + e + '</div>';
+  }
+  btn.disabled = false;
+  btn.textContent = 'Fetch Articles';
+}
+
+function updateToggleBtn() {
+  const btn = document.getElementById('toggleBtn');
+  if (displayMode === 'quantum') {
+    btn.textContent = 'Show All (' + allArticles.length + ')';
+    btn.className = 'btn btn-toggle';
+  } else {
+    btn.textContent = 'Show Quantum (' + quantumArticles.length + ')';
+    btn.className = 'btn btn-toggle all';
+  }
+}
+
+function toggleDisplay() {
+  if (displayMode === 'quantum') {
+    displayMode = 'all';
+  } else {
+    displayMode = 'quantum';
+  }
+  updateToggleBtn();
+  refreshDisplay();
+}
+
+// ---- Sub-filters ----
+
+function getBaseArticles() {
+  return displayMode === 'quantum' ? quantumArticles : allArticles;
+}
+
+function applySubFilters() {
+  let articles = getBaseArticles();
+  // Journal filter
+  if (subJournal !== 'all') {
+    articles = articles.filter(a => a.journal === subJournal);
+  }
+  // Type filter
+  if (subTypes.length < 2) {  // was 3 when News was enabled
+    articles = articles.filter(a => subTypes.includes(a.article_type || 'Research Article'));
+  }
+  return articles;
+}
+
+function refreshDisplay() {
+  const articles = applySubFilters();
+  renderArticles(articles, window._lastMeta);
+  document.getElementById('content').scrollIntoView({ behavior: 'smooth' });
+}
+
+function onSubJournalChange() {
+  subJournal = document.getElementById('subJournal').value;
+  refreshDisplay();
+}
+
+function onSubTypeChange() {
+  const checks = document.querySelectorAll('input[name="subtype"]:checked');
+  subTypes = Array.from(checks).map(c => c.value);
+  refreshDisplay();
+}
+
+function downloadDisplayedPDFs() {
+  const articles = applySubFilters();
+  if (!articles.length) return;
+
+  const btn = document.getElementById('dlDisplayedBtn');
+  btn.disabled = true;
+  btn.textContent = 'Downloading...';
+
+  // Build payload with needed fields
+  const payload = articles.map(a => ({
+    doi: a.doi,
+    link: a.link,
+    title: a.title,
+    journal: a.journal,
+    group: a.group || 'unknown',
+  }));
+
+  fetch(BASE + '/api/download-selected-pdfs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ articles: payload }),
+  }).then(r => {
+    if (r.ok) {
+      return r.blob().then(blob => {
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'selected_papers.zip';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        window.URL.revokeObjectURL(url);
+        showToast('Downloaded ' + articles.length + ' PDFs', 'success');
+      });
+    } else {
+      showToast('Download failed. Try logging in first.', 'error');
+    }
+  }).catch(e => {
+    showToast('Download error: ' + e, 'error');
+  }).finally(() => {
+    btn.disabled = false;
+    btn.textContent = 'Download All (' + articles.length + ')';
+  });
+}
+
+function renderArticles(articles, meta) {
+  const c = document.getElementById('content');
+
+  // ---- Sub-filter bar (always visible, based on base set not filtered) ----
+  const baseArticles = getBaseArticles();
+  const isNatPhoton = baseArticles.some(a => a.journal === 'Nature Photonics');
+  const isNatNano = baseArticles.some(a => a.journal === 'Nature Nanotechnology');
+  const selAll = subJournal === 'all' ? 'selected' : '';
+  const selPhoton = subJournal === 'Nature Photonics' ? 'selected' : '';
+  const selNano = subJournal === 'Nature Nanotechnology' ? 'selected' : '';
+  const chkRes = subTypes.includes('Research Article') ? 'checked' : '';
+  const chkRev = subTypes.includes('Review Article') ? 'checked' : '';
+  // const chkNews = subTypes.includes('News & Comment') ? 'checked' : '';  // News disabled
+  const totalAll = baseArticles.length;
+  const totalFiltered = articles.length;
+
+  let html = '<div class="info-bar">';
+  html += '<p><b>' + totalFiltered + '</b> articles shown';
+  if (totalFiltered !== totalAll) {
+    html += ' (filtered from ' + totalAll + ')';
+  }
+  html += '</p>';
+  html += '<div style="display:flex;align-items:center;gap:0.8rem;flex-wrap:wrap;font-size:0.85rem">';
+  // Journal dropdown
+  html += '<span style="font-weight:600">Journal:</span>';
+  html += '<select id="subJournal" onchange="onSubJournalChange()" style="padding:0.25rem;border:1px solid #ccc;border-radius:4px;font-size:0.85rem">';
+  html += '<option value="all" ' + selAll + '>All Journals</option>';
+  if (isNatPhoton) html += '<option value="Nature Photonics" ' + selPhoton + '>Nature Photonics</option>';
+  if (isNatNano) html += '<option value="Nature Nanotechnology" ' + selNano + '>Nature Nanotechnology</option>';
+  html += '</select>';
+  // Type checkboxes
+  html += '<span style="font-weight:600;margin-left:0.5rem">Type:</span>';
+  html += '<label style="cursor:pointer;font-size:0.85rem"><input type="checkbox" name="subtype" value="Research Article" ' + chkRes + ' onchange="onSubTypeChange()"> Research</label>';
+  html += '<label style="cursor:pointer;font-size:0.85rem"><input type="checkbox" name="subtype" value="Review Article" ' + chkRev + ' onchange="onSubTypeChange()"> Review</label>';
+  // html += '<label style="cursor:pointer;font-size:0.85rem"><input type="checkbox" name="subtype" value="News & Comment" ' + chkNews + ' onchange="onSubTypeChange()"> News & Views</label>';
+  // Download button
+  html += '<button class="btn btn-success btn-sm" id="dlDisplayedBtn" onclick="downloadDisplayedPDFs()" style="margin-left:auto">Download All (' + totalFiltered + ')</button>';
+  html += '</div>';
+  html += '</div>';
+
+  if (meta && meta.types) {
+    html += '<p style="font-size:0.8rem;color:#999;margin-bottom:0.5rem">Source breakdown: ';
+    const typeParts = [];
+    for (const [t, cnt] of Object.entries(meta.types)) {
+      typeParts.push(typeDisplayName(t) + ': ' + cnt);
+    }
+    html += typeParts.join(', ') + '</p>';
+  }
+
+  if (!articles.length) {
+    html += '<div class="empty-state" style="padding:1.5rem">No articles match the current sub-filters.<br><small>Try adjusting the Journal or Type filters above.</small></div>';
+  } else {
+    articles.forEach((a, i) => {
+    const journalClass = a.journal === 'Nature Photonics' ? 'nphoton' : 'nnano';
+    const pubDate = (a.published || '').slice(0, 10);
+    const authors = (a.authors || []).join(', ');
+
+    const isQ = a.is_quantum_llm !== undefined ? a.is_quantum_llm : a.is_quantum;
+    const qLabel = currentMode === 'llm' ? 'AI-QUANTUM' : 'QUANTUM';
+    html += `
+    <div class="article-card" id="card-${i}">
+      <span class="journal-tag ${journalClass}">${a.journal}</span>
+      ${isQ ? '<span style="font-size:0.7rem;padding:0.1rem 0.4rem;border-radius:3px;background:#e8f5e9;color:#2e7d32;margin-left:0.3rem;font-weight:600">' + qLabel + '</span>' : ''}
+      <span style="font-size:0.75rem;padding:0.1rem 0.4rem;border-radius:3px;font-weight:600;margin-left:0.5rem;${typeBadgeStyle(a.article_type)}">${typeDisplayName(a.article_type)}</span>
+      <h3><a href="${a.link}" target="_blank" title="Open original article on Nature">${a.title}</a></h3>
+      <div class="meta">
+        <span>${pubDate}</span>
+        <span>DOI: ${a.doi}</span>
+        <span>${authors.slice(0, 120)}${authors.length > 120 ? '...' : ''}</span>
+        ${a.relevance && currentMode === 'llm' ? '<br><span style="color:#0d904f;font-size:0.8rem">AI: ' + escapeHTML(a.relevance) + '</span>' : ''}
+      </div>
+      <div class="section-label">Abstract</div>
+      <div class="abstract">${a.summary}</div>
+      <div id="explanation-${i}"></div>
+      <div class="actions">
+        <a href="${a.link}" target="_blank" class="btn btn-outline btn-sm" style="text-decoration:none">
+          Original Article
+        </a>
+        <button class="btn btn-outline btn-sm" onclick="downloadPDF('${encodeURIComponent(a.doi)}')">
+          Download PDF
+        </button>
+        <button class="btn btn-outline btn-sm" onclick="summarize('${encodeURIComponent(a.doi)}', ${i})">
+          AI Explain
+        </button>
+        <button class="btn btn-outline btn-sm" id="mdBtn-${i}"
+          onclick="downloadMD('${encodeURIComponent(a.doi)}', ${i})" disabled>
+          Download MD
+        </button>
+      </div>
+    </div>`;
+    });
+  }
+
+  c.innerHTML = html;
+}
+
+// ---- AI Explain ----
+async function summarize(doiEnc, idx) {
+  const doi = decodeURIComponent(doiEnc);
+  const div = document.getElementById('explanation-' + idx);
+  div.innerHTML = '<div class="spinner"></div>';
+
+  // Get article data from current display list
+  const articles = (displayMode === 'quantum') ? quantumArticles : allArticles;
+  const art = articles[idx] || {};
+  const title = encodeURIComponent(art.title || '');
+  const summary = encodeURIComponent(art.summary || '');
+
+  try {
+    const r = await fetch(BASE + '/api/summarize/' + doiEnc + '?title=' + title + '&summary=' + summary);
+    const d = await r.json();
+    if (d.explanation) {
+      // Store explanation on the article
+      const articles = (displayMode === 'quantum') ? quantumArticles : allArticles;
+      if (articles[idx]) articles[idx].explanation = d.explanation;
+
+      let text = d.explanation
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/^### (.+)$/gm, '<h3>$1</h3>')
+        .replace(/^## (.+)$/gm, '<h2>$1</h2>')
+        .replace(/\n/g, '<br>');
+      div.innerHTML = '<div class="section-label">Explanation</div>'
+        + '<div class="explanation">' + text + '</div>';
+      document.getElementById('mdBtn-' + idx).disabled = false;
+    } else {
+      div.innerHTML = '<div class="section-label" style="color:#d93025">'
+        + 'Explanation failed: ' + (d.error || 'unknown') + '</div>';
+    }
+  } catch(e) {
+    div.innerHTML = '<div class="section-label" style="color:#d93025">Error: ' + e + '</div>';
+  }
+}
+
+// ---- Download ----
+function downloadPDF(doiEnc) {
+  const a = document.createElement('a');
+  a.href = BASE + '/api/download-pdf/' + doiEnc;
+  a.download = '';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+function downloadMD(doiEnc, idx) {
+  const articles = (displayMode === 'quantum') ? quantumArticles : allArticles;
+  const explanation = articles[idx]?.explanation || '';
+  const a = document.createElement('a');
+  a.href = BASE + '/api/download-md/' + doiEnc + '?explanation='
+    + encodeURIComponent(explanation);
+  a.download = '';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+// ---- Toast ----
+function showToast(msg, type) {
+  const el = document.createElement('div');
+  el.className = 'toast ' + type;
+  el.textContent = msg;
+  document.body.appendChild(el);
+  setTimeout(() => { el.remove(); }, 4000);
+}
+
+init();
+</script>
+</body>
+</html>
