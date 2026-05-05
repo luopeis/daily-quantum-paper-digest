@@ -407,7 +407,8 @@ def _translate_article_text(title, summary):
     from openai import OpenAI
     from config import (
         DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_TRANSLATE_MODEL,
-        TRANSLATE_SYSTEM_PROMPT, TRANSLATE_USER_PROMPT_TEMPLATE, render_prompt,
+        TRANSLATE_SYSTEM_PROMPT, TRANSLATE_USER_PROMPT_TEMPLATE,
+        TRANSLATE_MAX_TOKENS, render_prompt,
     )
 
     if not DEEPSEEK_API_KEY:
@@ -427,7 +428,7 @@ def _translate_article_text(title, summary):
             {"role": "user", "content": user_msg},
         ],
         temperature=0.1,
-        max_tokens=3000,
+        max_tokens=TRANSLATE_MAX_TOKENS,
     )
     content = resp.choices[0].message.content or ""
     parsed = _parse_llm_json(content)
@@ -662,11 +663,12 @@ def _generate_deep_report(article, fulltext):
         DEEPSEEK_DEEP_ANALYSIS_MODEL,
         DEEP_ANALYSIS_SYSTEM_PROMPT,
         DEEP_ANALYSIS_USER_PROMPT_TEMPLATE,
-        render_prompt,
+        DEEP_ANALYSIS_MAX_CHARS, DEEP_ANALYSIS_MAX_TOKENS,
+        get_reasoning_effort, render_prompt,
     )
 
     client = _llm_client()
-    text_for_model = _fit_text(fulltext, max_chars=36000)
+    text_for_model = _fit_text(fulltext, max_chars=DEEP_ANALYSIS_MAX_CHARS)
     user_msg = render_prompt(
         DEEP_ANALYSIS_USER_PROMPT_TEMPLATE,
         title=article.get("title", ""),
@@ -684,7 +686,8 @@ def _generate_deep_report(article, fulltext):
             {"role": "user", "content": user_msg},
         ],
         temperature=0.2,
-        max_tokens=4096,
+        max_tokens=DEEP_ANALYSIS_MAX_TOKENS,
+        reasoning_effort=get_reasoning_effort(),
     )
     return (resp.choices[0].message.content or "").strip()
 
@@ -694,31 +697,37 @@ def _answer_deep_question(article, report, fulltext, history, question):
         DEEPSEEK_DEEP_ANALYSIS_MODEL,
         DEEP_CHAT_SYSTEM_PROMPT,
         DEEP_CHAT_USER_PROMPT_TEMPLATE,
-        DEEP_CHAT_EMPTY_HISTORY_TEXT,
-        render_prompt,
+        DEEP_CHAT_MAX_REPORT_CHARS, DEEP_CHAT_MAX_EXCERPTS_CHARS,
+        DEEP_CHAT_MAX_HISTORY_ROUNDS, DEEP_CHAT_MAX_TOKENS,
+        get_reasoning_effort, render_prompt,
     )
 
     client = _llm_client()
-    excerpts = _relevant_excerpts(fulltext, question, max_chars=18000)
-    history_text = _format_history(history[-10:])
-    user_msg = render_prompt(
-        DEEP_CHAT_USER_PROMPT_TEMPLATE,
+    excerpts = _relevant_excerpts(fulltext, question, max_chars=DEEP_CHAT_MAX_EXCERPTS_CHARS)
+
+    system_msg = render_prompt(
+        DEEP_CHAT_SYSTEM_PROMPT,
         title=article.get("title", ""),
         doi=article.get("doi", ""),
-        report=_fit_text(report, max_chars=12000),
+        report=_fit_text(report, max_chars=DEEP_CHAT_MAX_REPORT_CHARS),
         excerpts=excerpts,
-        history=history_text or DEEP_CHAT_EMPTY_HISTORY_TEXT,
-        question=question,
     )
+
+    messages = [{"role": "system", "content": system_msg}]
+    for h in history[-DEEP_CHAT_MAX_HISTORY_ROUNDS:]:
+        role = h.get("role")
+        if role in ("user", "assistant"):
+            messages.append({"role": role, "content": h.get("content", "")})
+
+    user_msg = render_prompt(DEEP_CHAT_USER_PROMPT_TEMPLATE, question=question)
+    messages.append({"role": "user", "content": user_msg})
 
     resp = client.chat.completions.create(
         model=DEEPSEEK_DEEP_ANALYSIS_MODEL,
-        messages=[
-            {"role": "system", "content": DEEP_CHAT_SYSTEM_PROMPT},
-            {"role": "user", "content": user_msg},
-        ],
+        messages=messages,
         temperature=0.2,
-        max_tokens=2048,
+        max_tokens=DEEP_CHAT_MAX_TOKENS,
+        reasoning_effort=get_reasoning_effort(),
     )
     return (resp.choices[0].message.content or "").strip()
 
@@ -734,6 +743,34 @@ def _fit_text(text, max_chars):
     return f"{head}{TRUNCATED_TEXT_NOTICE_TEMPLATE}{tail}"
 
 
+def _extract_search_terms(question):
+    """Extract English scientific keywords from a Chinese question for fulltext search."""
+    from config import FILTER_MAX_TOKENS
+
+    if not re.search(r"[\u4e00-\u9fff]", question):
+        return set()
+
+    client = _llm_client()
+    prompt = (
+        "Extract 5-10 key English scientific terms from this question "
+        "for searching an English academic paper. "
+        "Return ONLY the terms separated by commas, no explanation.\n\n"
+        f"Question: {question}"
+    )
+    try:
+        resp = client.chat.completions.create(
+            model="deepseek-v4-flash",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.1,
+            max_tokens=FILTER_MAX_TOKENS,
+        )
+        terms_text = resp.choices[0].message.content.strip()
+        return {t.strip().lower() for t in terms_text.split(",") if t.strip()}
+    except Exception as e:
+        print(f"    Search term extraction failed: {e}")
+        return set()
+
+
 def _relevant_excerpts(fulltext, question, max_chars=18000):
     text = str(fulltext or "").strip()
     if not text:
@@ -741,10 +778,14 @@ def _relevant_excerpts(fulltext, question, max_chars=18000):
     if len(text) <= max_chars:
         return text
 
+    # Extract terms from question: English words + Chinese phrases
     terms = {
         t.lower()
         for t in re.findall(r"[A-Za-z][A-Za-z0-9_-]{3,}|[\u4e00-\u9fff]{2,}", question)
     }
+    # Add English keywords extracted via LLM when question is in Chinese
+    terms |= _extract_search_terms(question)
+
     paragraphs = [p.strip() for p in re.split(r"\n{2,}", text) if p.strip()]
     if not terms:
         return _fit_text(text, max_chars)
@@ -771,19 +812,6 @@ def _relevant_excerpts(fulltext, question, max_chars=18000):
 
     return "\n\n---\n\n".join(selected) or _fit_text(text, max_chars)
 
-
-def _format_history(history):
-    from config import DEEP_CHAT_HISTORY_ASSISTANT_LABEL, DEEP_CHAT_HISTORY_USER_LABEL
-
-    lines = []
-    for item in history:
-        role = (
-            DEEP_CHAT_HISTORY_USER_LABEL
-            if item.get("role") == "user"
-            else DEEP_CHAT_HISTORY_ASSISTANT_LABEL
-        )
-        lines.append(f"{role}: {item.get('content', '')}")
-    return "\n\n".join(lines)
 
 
 def _build_deep_markdown(cache):
@@ -1031,7 +1059,7 @@ def _llm_filter(articles):
     from openai import OpenAI
     from config import (
         DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_FILTER_MODEL,
-        LLM_FILTER_PROMPT_TEMPLATE, render_prompt,
+        LLM_FILTER_PROMPT_TEMPLATE, FILTER_MAX_TOKENS, render_prompt,
     )
 
     client = OpenAI(api_key=DEEPSEEK_API_KEY, base_url=DEEPSEEK_BASE_URL)
@@ -1049,7 +1077,7 @@ def _llm_filter(articles):
                 model=DEEPSEEK_FILTER_MODEL,
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.1,
-                max_tokens=100,
+                max_tokens=FILTER_MAX_TOKENS,
             )
             answer = resp.choices[0].message.content.strip()
             is_quantum = answer.upper().startswith("YES")
@@ -1081,7 +1109,7 @@ def _llm_judge_all(articles):
     from openai import OpenAI
     from config import (
         DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_FILTER_MODEL,
-        LLM_FILTER_PROMPT_TEMPLATE, render_prompt,
+        LLM_FILTER_PROMPT_TEMPLATE, FILTER_MAX_TOKENS, render_prompt,
     )
 
     client = OpenAI(api_key=DEEPSEEK_API_KEY, base_url=DEEPSEEK_BASE_URL)
@@ -1098,7 +1126,7 @@ def _llm_judge_all(articles):
                 model=DEEPSEEK_FILTER_MODEL,
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.1,
-                max_tokens=100,
+                max_tokens=FILTER_MAX_TOKENS,
             )
             answer = resp.choices[0].message.content.strip()
             is_quantum = answer.upper().startswith("YES")
@@ -1201,6 +1229,33 @@ def _build_pdf_filename(article):
     # Remove consecutive underscores and other issues
     fn = re.sub(r"_+", "_", fn)
     return fn
+
+
+@app.route("/debug/fulltext")
+def debug_fulltext():
+    """Debug: view cached fulltext for the most recent DOI, or by ?doi= parameter."""
+    doi = request.args.get("doi", "")
+    if doi:
+        cache = _load_deep_cache(doi)
+        if not cache:
+            return f"<h3>No cache for DOI: {doi}</h3>", 404
+        fulltext = cache.get("fulltext", "")
+        status = cache.get("fulltext_status", "unknown")
+        source = "PDF" if fulltext and not fulltext.startswith("[") else "HTML/fallback"
+        return f"""<h3>DOI: {doi}</h3>
+<p>Status: {status} | Source: {source} | Length: {len(fulltext):,} chars</p>
+<pre style="white-space:pre-wrap;font-size:0.85rem;background:#1a1a1a;color:#eee;padding:1rem;max-height:80vh;overflow-y:auto">{fulltext}</pre>"""
+    # No DOI — list all cached DOIs
+    import json
+    entries = []
+    for f in sorted(Path(ARTICLES_DIR).glob("*_deep.json"), reverse=True):
+        c = json.loads(f.read_text(encoding="utf-8"))
+        doi = c.get("doi", "?")
+        status = c.get("fulltext_status", "?")
+        length = len(c.get("fulltext", ""))
+        title = (c.get("article") or {}).get("title", "?")[:80]
+        entries.append(f'<li><a href="?doi={doi}">{doi}</a> ({length:,} chars, {status})<br>{title}</li>')
+    return f"<h3>Cached fulltext</h3><ul>{''.join(entries)}</ul>"
 
 
 # ---- Startup ----

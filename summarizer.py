@@ -9,7 +9,7 @@ from config import (
     EXPLAIN_FULLTEXT_SECTION_TEMPLATE,
     EXPLAIN_SYSTEM_PROMPT,
     EXPLAIN_USER_PROMPT_TEMPLATE,
-    render_prompt,
+    EXPLAIN_MAX_TOKENS, render_prompt,
 )
 
 client = OpenAI(api_key=DEEPSEEK_API_KEY, base_url=DEEPSEEK_BASE_URL)
@@ -50,7 +50,7 @@ def summarize_article(article, retries=3):
                     {"role": "user", "content": user_msg},
                 ],
                 temperature=0.3,
-                max_tokens=2048,
+                max_tokens=EXPLAIN_MAX_TOKENS,
             )
             return resp.choices[0].message.content
         except Exception as e:

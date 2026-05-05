@@ -178,14 +178,77 @@ def download_pdf(article, session=None):
         return None
 
 
+def extract_pdf_text(pdf_path):
+    """Extract text from a Nature PDF, removing headers/footers and chart noise."""
+    try:
+        import pdfplumber
+        pdf = pdfplumber.open(pdf_path)
+        all_pages = []
+        for page in pdf.pages:
+            # Crop header (~100pt) and footer (~90pt) to exclude journal name + DOI bar
+            cropped = page.within_bbox((
+                0,
+                100,
+                page.width,
+                page.height - 90,
+            ))
+            text = cropped.extract_text()
+            if text:
+                # Filter remaining noise lines
+                cleaned = _clean_pdf_lines(text)
+                if cleaned.strip():
+                    all_pages.append(cleaned.strip())
+        pdf.close()
+        return "\n\n".join(all_pages)
+    except Exception as e:
+        print(f"    PDF text extraction failed: {e}")
+        return ""
+
+
+def _clean_pdf_lines(text):
+    """Remove residual header/footer lines and chart/axis label fragments."""
+    import re
+    lines = text.split("\n")
+    out = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        # Skip standalone journal names (footer remnants)
+        if stripped.lower() in {
+            "nature photonics", "nature electronics", "nature physics",
+            "nature nanotechnology", "nature materials", "nature communications",
+            "nature", "nature energy",
+        }:
+            continue
+        # Skip DOI/URL lines
+        if re.match(r"^https?://doi\.org/", stripped):
+            continue
+        # Skip "Check for updates" and similar UI text
+        if stripped.lower() in {"check for updates", "nature portfolio"}:
+            continue
+        if re.match(r"^(Check for updates|Nature Portfolio)", stripped, re.IGNORECASE):
+            continue
+        # Skip lines that are just DOI URLs + journal header remnants
+        if re.match(r"^(Article\s+)?https?://doi\.org/", stripped):
+            continue
+        # Skip chart axis fragments: high ratio of numbers/symbols to letters
+        alpha_count = sum(1 for c in stripped if c.isalpha())
+        digit_count = sum(1 for c in stripped if c.isdigit())
+        total = len(stripped)
+        if total > 0 and digit_count > alpha_count and digit_count > total * 0.25:
+            continue
+        out.append(stripped)
+    return "\n".join(out)
+
+
 def download_fulltext(article, session=None):
     if session is None:
         session = _get_session()
 
-    # 1) Try PDF first
-    pdf_result = download_pdf(article, session)
+    # Download PDF for user access (not used for text extraction)
+    download_pdf(article, session)
 
-    # 2) Also fetch HTML for text extraction (used by summarizer)
     try:
         resp = session.get(article["link"], timeout=30)
         resp.raise_for_status()
@@ -193,6 +256,7 @@ def download_fulltext(article, session=None):
         from bs4 import BeautifulSoup
         soup = BeautifulSoup(resp.text, "html.parser")
 
+        # Locate the main article body
         article_body = soup.find("div", id="article-body")
         if not article_body:
             article_body = soup.find("div", class_="c-article-body")
@@ -200,7 +264,33 @@ def download_fulltext(article, session=None):
             article_body = soup.find("article")
 
         if article_body:
+            # Remove noise elements before extraction
+            for noise in article_body.find_all(
+                ["div", "ol", "ul"],
+                class_=[
+                    "c-reading-companion__panel", "c-reading-companion__references",
+                    "c-article-supplementary", "c-bibliographic-information",
+                ],
+            ):
+                noise.decompose()
+
+            # Truncate at "References" heading — remove it and everything after
+            ref_heading = article_body.find(
+                lambda tag: tag.name in ("h2", "h3")
+                and re.match(r"^References$", tag.get_text(strip=True), re.IGNORECASE)
+            )
+            if ref_heading:
+                # Find the top-level section containing references
+                container = ref_heading
+                while container.parent and container.parent != article_body:
+                    container = container.parent
+                # Remove this container and all subsequent top-level siblings
+                for sibling in list(container.find_next_siblings()):
+                    sibling.decompose()
+                container.decompose()
+
             text = article_body.get_text(separator="\n", strip=True)
+            text = _clean_html_text(text)
         else:
             summary = article.get("summary", "")
             if soup.find("meta", attrs={"name": "description"}):
@@ -218,3 +308,25 @@ def download_fulltext(article, session=None):
         article["fulltext_path"] = ""
 
     return article
+
+
+def _clean_html_text(text):
+    """Remove residual UI noise from Nature HTML body text."""
+    import re
+    lines = text.split("\n")
+    out = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        # Skip UI/navigation fragments
+        if stripped in {"Download PDF", "Full size image", "Nature Portfolio"}:
+            continue
+        if re.match(r"^(You have full access|Check for updates|Anyone you share"
+                    r"|Similar content being|The alternative text for this image"
+                    r"|Copy shareable link|Provided by the Springer Nature"
+                    r"|Get shareable link|Sorry, a shareable link)",
+                    stripped, re.IGNORECASE):
+            continue
+        out.append(stripped)
+    return "\n".join(out)

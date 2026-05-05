@@ -44,7 +44,7 @@ JOURNAL_CLASSES = {
     "Nature Communications": "ncomms",
     "npj Quantum Information": "npjqi",
 }
-
+#抓取文章的关键字
 QUANTUM_KEYWORDS = [
     "quantum", "qubit", "qubits", "qutrit", "entanglement", "entangled",
     "superposition", "decoherence", "coherence", "teleportation",
@@ -87,6 +87,53 @@ DEEPSEEK_FILTER_MODEL = os.getenv("DEEPSEEK_FILTER_MODEL", "deepseek-v4-flash")
 DEEPSEEK_TRANSLATE_MODEL = os.getenv("DEEPSEEK_TRANSLATE_MODEL", "deepseek-v4-pro")
 DEEPSEEK_EXPLAIN_MODEL = os.getenv("DEEPSEEK_EXPLAIN_MODEL", "deepseek-v4-pro")
 DEEPSEEK_DEEP_ANALYSIS_MODEL = os.getenv("DEEPSEEK_DEEP_ANALYSIS_MODEL", "deepseek-v4-pro")
+
+# DeepSeek reasoning/thinking mode for deep analysis and chat.
+# Set to true to enable internal reasoning before final response.
+# Increases token consumption and latency, but may improve quality.
+#深思考模式默认关闭，仅在深入分析功能中启用,默认为"false",开启为"true"
+DEEPSEEK_ENABLE_THINKING = os.getenv("DEEPSEEK_ENABLE_THINKING", "false").lower() == "true"
+
+# Reasoning effort: "low" | "medium" | "high"
+# Controls reasoning depth when thinking is enabled.
+#思考模式强度，开启后默认为"high"，还可进一步改为"max"
+DEEPSEEK_REASONING_EFFORT = os.getenv("DEEPSEEK_REASONING_EFFORT", "medium")
+
+
+# ---- Input Limits (char truncation before sending to LLM) ----
+#大模型输入限制、截断
+
+# 深入分析全文最大字符（只在首次生成报告时有用）
+DEEP_ANALYSIS_MAX_CHARS = int(os.getenv("DEEP_ANALYSIS_MAX_CHARS", "48000"))
+# 追问中报告最大字符，追问时会将大模型输出的报告再重新喂给ai
+DEEP_CHAT_MAX_REPORT_CHARS = int(os.getenv("DEEP_CHAT_MAX_REPORT_CHARS", "8000"))
+# 报告中对应关键词在原始文章中的相关段落匹配，作为辅助数据重新喂给ai
+DEEP_CHAT_MAX_EXCERPTS_CHARS = int(os.getenv("DEEP_CHAT_MAX_EXCERPTS_CHARS", "12000"))
+# 追问时，喂给ai的历史对话论数
+DEEP_CHAT_MAX_HISTORY_ROUNDS = int(os.getenv("DEEP_CHAT_MAX_HISTORY_ROUNDS", "10"))
+
+
+# ---- Output Limits (max_tokens) ----
+#大模型输出限制、截断
+
+# 深入分析报告字符数
+DEEP_ANALYSIS_MAX_TOKENS = int(os.getenv("DEEP_ANALYSIS_MAX_TOKENS", "4096"))
+# 进一步追问输出字符数
+DEEP_CHAT_MAX_TOKENS = int(os.getenv("DEEP_CHAT_MAX_TOKENS", "2048"))
+# 题目和摘要翻译字符数
+TRANSLATE_MAX_TOKENS = int(os.getenv("TRANSLATE_MAX_TOKENS", "3000"))
+# ai explain输出字符数
+EXPLAIN_MAX_TOKENS = int(os.getenv("EXPLAIN_MAX_TOKENS", "2048"))
+# LLM filter YES/NO judgment
+FILTER_MAX_TOKENS = int(os.getenv("FILTER_MAX_TOKENS", "100"))
+
+
+def get_reasoning_effort():
+    """Return reasoning_effort value, or None when thinking is disabled."""
+    if not DEEPSEEK_ENABLE_THINKING:
+        return None
+    return DEEPSEEK_REASONING_EFFORT
+
 
 def render_prompt(template, **values):
     """Fill prompt templates while allowing normal braces in prompt text."""
@@ -184,30 +231,20 @@ $fulltext
 如果全文不可访问，只能看到摘要，请在报告开头明确说明“当前报告主要基于摘要/可访问页面内容”。"""
 
 DEEP_CHAT_SYSTEM_PROMPT = """你是一位量子物理论文讨论助手。
-请严格基于论文报告、可用全文片段和对话历史回答。
+请严格基于下面提供的论文信息和报告回答用户的问题。
 如果证据不足，要明确说不确定。
-输出中文 Markdown。"""
+输出中文 Markdown。
 
-DEEP_CHAT_USER_PROMPT_TEMPLATE = """论文标题：$title
+论文标题：$title
 DOI：$doi
 
 已有深入分析报告：
 $report
 
 相关全文片段：
-$excerpts
+$excerpts"""
 
-最近对话：
-$history
-
-用户追问：
-$question
-
-请用 Markdown 回答，必要时引用你依据的是报告、摘要还是全文片段。"""
-
-DEEP_CHAT_HISTORY_USER_LABEL = "用户"
-DEEP_CHAT_HISTORY_ASSISTANT_LABEL = "助手"
-DEEP_CHAT_EMPTY_HISTORY_TEXT = "暂无"
+DEEP_CHAT_USER_PROMPT_TEMPLATE = """$question"""
 
 TRUNCATED_TEXT_NOTICE_TEMPLATE = """
 
