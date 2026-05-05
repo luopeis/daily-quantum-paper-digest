@@ -1,9 +1,6 @@
 import os
 from string import Template
 from pathlib import Path
-from dotenv import load_dotenv
-
-load_dotenv()
 
 BASE_DIR = Path(__file__).parent
 ARTICLES_DIR = BASE_DIR / "articles"
@@ -78,10 +75,11 @@ QUANTUM_KEYWORDS = [
     "photon blockade", "polariton", "exciton-polariton",
 ]
 
-CSTCLOUD_USERNAME = os.getenv("CSTCLOUD_USERNAME", "")
-CSTCLOUD_PASSWORD = os.getenv("CSTCLOUD_PASSWORD", "")
+# Auth uses cookie-based semi-automatic login — no credentials stored.
+# First run: browser opens for manual institutional login, cookies saved.
+# Subsequent runs: cookies reused. If expired, browser re-opens.
 
-DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
+DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "sk-20bd8485e94040f7885f23e86cdfec39")
 DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 DEEPSEEK_FILTER_MODEL = os.getenv("DEEPSEEK_FILTER_MODEL", "deepseek-v4-flash")
 DEEPSEEK_TRANSLATE_MODEL = os.getenv("DEEPSEEK_TRANSLATE_MODEL", "deepseek-v4-flash")

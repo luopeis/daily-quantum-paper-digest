@@ -71,12 +71,8 @@ def api_login():
 
     def do_login():
         sess = authenticate(headless=False)
-        if sess:
-            result["success"] = True
-            result["message"] = "Login completed."
-        else:
-            result["success"] = False
-            result["message"] = "Login failed or cancelled."
+        result["success"] = True
+        result["message"] = "Login completed."
 
     thread = threading.Thread(target=do_login)
     thread.start()

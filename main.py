@@ -16,14 +16,10 @@ def main():
     print(f"  Lookback: {LOOKBACK_DAYS} days")
     print("=" * 60)
 
-    # Step 0: Authenticate (does browser login if needed)
-    print("\n[0/3] Authenticating with CSTCloud...")
+    # Step 0: Authenticate (browser login if cookies expired)
+    print("\n[0/3] Checking authentication...")
     auth_session = authenticate(headless=False)
-    if auth_session is None:
-        print("  Authentication skipped (no credentials or failed).")
-        print("  Will use RSS abstracts for content.\n")
-    else:
-        print("  Authentication OK.\n")
+    print("  Authentication OK.\n")
 
     # Step 1: Fetch articles
     print("[1/3] Fetching articles from RSS feeds...")

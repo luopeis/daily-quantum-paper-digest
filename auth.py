@@ -2,11 +2,12 @@
 
 1. Opens browser to Nature article page
 2. You manually log in (click "Access through your institution" → search
-   "CSTCloud" → enter credentials → Confirm Login → back to Nature)
+   your institution → enter credentials → Confirm Login → back to Nature)
 3. Press Enter in terminal when done
 4. Script saves cookies for subsequent automated PDF downloads
 
 Cookie validity check avoids re-login when possible.
+No credentials are stored — login is entirely in-browser.
 """
 
 import json
@@ -15,7 +16,7 @@ from pathlib import Path
 import requests
 from playwright.sync_api import sync_playwright
 
-from config import CSTCLOUD_USERNAME, CSTCLOUD_PASSWORD, ARTICLES_DIR
+from config import ARTICLES_DIR
 
 COOKIE_FILE = ARTICLES_DIR / ".cookies.json"
 
@@ -61,10 +62,6 @@ def authenticate(headless=False):
     Opens browser for manual login if cached cookies are expired.
     Returns session with auth cookies, or None if login skipped/failed.
     """
-    if not CSTCLOUD_USERNAME or not CSTCLOUD_PASSWORD:
-        print("[auth] CSTCloud credentials not configured. Skipping PDF download.")
-        return None
-
     session = requests.Session()
     session.headers.update({
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -79,8 +76,7 @@ def authenticate(headless=False):
 
     # Slow path: manual browser login
     print("\n" + "=" * 60)
-    print("  Browser will open for manual login (~30 seconds)")
-    print(f"  Account: {CSTCLOUD_USERNAME}")
+    print("  Browser will open for manual institutional login")
     print()
     print("  Steps:")
     print("  1. Click 'Access through your institution' on the right")
