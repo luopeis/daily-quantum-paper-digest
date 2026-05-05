@@ -84,7 +84,7 @@ CSTCLOUD_PASSWORD = os.getenv("CSTCLOUD_PASSWORD", "")
 DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
 DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 DEEPSEEK_FILTER_MODEL = os.getenv("DEEPSEEK_FILTER_MODEL", "deepseek-v4-flash")
-DEEPSEEK_TRANSLATE_MODEL = os.getenv("DEEPSEEK_TRANSLATE_MODEL", "deepseek-v4-pro")
+DEEPSEEK_TRANSLATE_MODEL = os.getenv("DEEPSEEK_TRANSLATE_MODEL", "deepseek-v4-flash")
 DEEPSEEK_EXPLAIN_MODEL = os.getenv("DEEPSEEK_EXPLAIN_MODEL", "deepseek-v4-pro")
 DEEPSEEK_DEEP_ANALYSIS_MODEL = os.getenv("DEEPSEEK_DEEP_ANALYSIS_MODEL", "deepseek-v4-pro")
 

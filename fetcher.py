@@ -289,8 +289,20 @@ def download_fulltext(article, session=None):
                     sibling.decompose()
                 container.decompose()
 
-            text = article_body.get_text(separator="\n", strip=True)
-            text = _clean_html_text(text)
+            # Preserve LaTeX math source before text extraction
+            for math_span in article_body.find_all("span", class_="mathjax-tex"):
+                math_span.replace_with(math_span.get_text())
+
+            # Convert cleaned HTML to Markdown
+            import html2text
+            h = html2text.HTML2Text()
+            h.body_width = 0          # no line wrapping
+            h.ignore_links = True     # strip URLs, keep link text
+            h.ignore_images = True    # strip <img>
+            h.ignore_emphasis = False # keep **bold** and *italic*
+            h.ignore_tables = False   # keep tables
+            text = h.handle(str(article_body)).strip()
+            text = _clean_md_text(text)
         else:
             summary = article.get("summary", "")
             if soup.find("meta", attrs={"name": "description"}):
@@ -298,9 +310,9 @@ def download_fulltext(article, session=None):
             text = f"[Full text not accessible — using abstract]\n{summary}"
 
         slug = hashlib.md5(article["doi"].encode()).hexdigest()[:10]
-        txt_path = ARTICLES_DIR / f"{slug}.txt"
-        txt_path.write_text(text, encoding="utf-8")
-        article["fulltext_path"] = str(txt_path)
+        md_path = ARTICLES_DIR / f"{slug}.md"
+        md_path.write_text(text, encoding="utf-8")
+        article["fulltext_path"] = str(md_path)
         article["fulltext"] = text
 
     except Exception as e:
@@ -310,8 +322,8 @@ def download_fulltext(article, session=None):
     return article
 
 
-def _clean_html_text(text):
-    """Remove residual UI noise from Nature HTML body text."""
+def _clean_md_text(text):
+    """Remove residual UI noise from Markdown-converted Nature article body."""
     import re
     lines = text.split("\n")
     out = []
@@ -320,7 +332,7 @@ def _clean_html_text(text):
         if not stripped:
             continue
         # Skip UI/navigation fragments
-        if stripped in {"Download PDF", "Full size image", "Nature Portfolio"}:
+        if stripped in {"Download PDF", "Full size image", "Nature Portfolio", "[]"}:
             continue
         if re.match(r"^(You have full access|Check for updates|Anyone you share"
                     r"|Similar content being|The alternative text for this image"

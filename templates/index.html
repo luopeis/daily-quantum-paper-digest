@@ -621,15 +621,30 @@ function fulltextStatusText(status) {
 }
 
 function markdownToHTML(markdown) {
-  const escaped = escapeHTML(markdown || '').replace(/\r\n/g, '\n');
+  // Protect math from escapeHTML by replacing with placeholders
+  let src = markdown || '';
+  const mathTokens = [];
+  // Block math: $$...$$ or \[...\]
+  src = src.replace(/(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\])/g, (m) => {
+    mathTokens.push(m);
+    return '\x00MATH' + (mathTokens.length - 1) + 'MATH\x00';
+  });
+  // Inline math: \(...\)
+  src = src.replace(/(\\\([\s\S]*?\\\))/g, (m) => {
+    mathTokens.push(m);
+    return '\x00MATH' + (mathTokens.length - 1) + 'MATH\x00';
+  });
+
+  const escaped = escapeHTML(src).replace(/\r\n/g, '\n');
   const blocks = escaped.split(/\n{2,}/).filter(Boolean);
-  return blocks.map(block => {
+  let html = blocks.map(block => {
     let b = block
       .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
       .replace(/`([^`]+)`/g, '<code>$1</code>');
 
-    if (/^\s*(\$\$[\s\S]*\$\$|\\\[[\s\S]*\\\])\s*$/.test(b)) {
-      return '<div class="math-block">' + b + '</div>';
+    if (/^\s*\x00MATH\d+MATH\x00\s*$/.test(b)) {
+      const restored = b.replace(/\x00MATH(\d+)MATH\x00/g, (_, i) => mathTokens[+i] || '');
+      return '<div class="math-block">' + restored + '</div>';
     }
 
     if (/^### /m.test(b)) {
@@ -651,6 +666,10 @@ function markdownToHTML(markdown) {
 
     return '<p>' + b.replace(/\n/g, '<br>') + '</p>';
   }).join('');
+
+  // Restore math tokens in the final HTML
+  html = html.replace(/\x00MATH(\d+)MATH\x00/g, (_, i) => mathTokens[+i] || '');
+  return html;
 }
 
 function renderChatHistory(history) {
