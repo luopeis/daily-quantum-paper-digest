@@ -17,10 +17,11 @@ from config import (
     ARTICLES_DIR, REPORTS_DIR, JOURNALS, QUANTUM_KEYWORDS,
     LOOKBACK_DAYS, BASE_DIR,
 )
-from fetcher import _sanitize, _get_session, _match_quantum, CACHE_FILE
+from fetcher import (
+    _sanitize, _get_session, _match_quantum, CACHE_FILE, parse_rss_feed,
+    download_fulltext,
+)
 from summarizer import summarize_article
-
-import feedparser
 
 app = Flask(__name__, static_folder=None)
 
@@ -30,6 +31,20 @@ app = Flask(__name__, static_folder=None)
 @app.route("/")
 def index():
     return send_file(BASE_DIR / "templates" / "index.html")
+
+
+@app.route("/api/journals")
+def api_journals():
+    from config import JOURNAL_URLS, JOURNAL_CLASSES
+    journals = [
+        {
+            "name": name,
+            "url": url,
+            "css_class": JOURNAL_CLASSES.get(name, "nature"),
+        }
+        for name, url in JOURNAL_URLS.items()
+    ]
+    return jsonify({"journals": journals})
 
 
 @app.route("/api/login-status")
@@ -127,7 +142,7 @@ def api_fetch():
     if requested_types and requested_types <= {"Research Article", "Review Article"}:
         raw_articles = []
         try:
-            from springer_api import (
+            from crossref import (
                 search_nature_listing_articles,
                 supplement_with_crossref_candidates,
                 fill_missing_summaries,
@@ -162,64 +177,26 @@ def api_fetch():
     # Source 1: RSS feeds (fast, covers last ~2 weeks)
     raw_articles = []
     for journal_name, rss_url in active_journals.items():
-        feed = feedparser.parse(rss_url)
-        for entry in feed.entries:
-            doi = entry.get("prism_doi", entry.get("id", ""))
-
-            title = _sanitize(entry.get("title", ""))
-            summary_html = entry.get("summary", "")
-            summary = _sanitize(re.sub(r"<[^>]+>", "", summary_html))
-            summary = re.sub(r"^[^.]+\.[^.]+\.[^;]+;\s*doi:[\d./-]+\s*", "", summary).strip()
-            if not summary:
-                summary = _sanitize(re.sub(r"<[^>]+>", "", summary_html))
-            link = entry.get("link", "")
-
-            try:
-                pub_date = datetime(*entry.published_parsed[:6], tzinfo=tz.utc)
-            except Exception:
-                try:
-                    pub_date = datetime(*entry.updated_parsed[:6], tzinfo=tz.utc)
-                except Exception:
-                    raw = entry.get("updated", "") or entry.get("dc_date", "") or entry.get("published", "")
-                    try:
-                        pub_date = datetime.strptime(raw[:10], "%Y-%m-%d").replace(tzinfo=tz.utc)
-                    except Exception:
-                        pub_date = None
-
+        for article in parse_rss_feed(journal_name, rss_url):
+            pub_dt = article.pop("published_dt", None)
             # Date filter: skip articles without parsed date OR outside range
-            if pub_date is None or not (cutoff_start <= pub_date < cutoff_end):
+            if pub_dt is None or not (cutoff_start <= pub_dt < cutoff_end):
                 continue
 
-            authors = [a.get("name", "") for a in entry.get("authors", [])]
-            group = authors[-1].split()[-1] if authors else "unknown"
+            # Detect article type for RSS entries (heuristic — correct_article_types() is final authority)
+            title_lower = article["title"].lower()
+            summary_lower = article["summary"].lower()
+            rss_type = "Review Article" if ("review" in title_lower or "review" in summary_lower) else "Other"
 
-            # Detect article type for RSS entries (API type will override on merge)
-            # RSS type detection is heuristic — correct_article_types() is the final authority
-            title_lower = title.lower()
-            summary_lower = summary.lower()
-            if "review" in title_lower or "review" in summary_lower:
-                rss_type = "Review Article"
-            else:
-                rss_type = "Other"
-
-            raw_articles.append({
-                "doi": doi,
-                "title": title,
-                "summary": summary,
-                "link": link,
-                "journal": journal_name,
-                "published": pub_date.isoformat() if pub_date else "",
-                "authors": authors,
-                "group": group,
-                "explanation": None,
-                "source": "rss",
-                "article_type": rss_type,
-            })
+            article["source"] = "rss"
+            article["article_type"] = rss_type
+            article["explanation"] = None
+            raw_articles.append(article)
 
     # Source 2: CrossRef API (backs up RSS, always used)
     api_articles = []
     try:
-        from springer_api import search_articles as api_search, filter_quantum_keyword
+        from crossref import search_articles as api_search, filter_quantum_keyword
         start_str = cutoff_start.strftime("%Y-%m-%d")
         # Extend end date by 1 day for CrossRef until-pub-date boundary safety
         end_str = cutoff_end.strftime("%Y-%m-%d")
@@ -251,7 +228,7 @@ def api_fetch():
 
     # Correct article types via Nature page metadata (most accurate: citation_article_type)
     try:
-        from springer_api import correct_article_types
+        from crossref import correct_article_types
         type_session = requests.Session()
         type_session.headers.update({
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
@@ -408,6 +385,437 @@ def api_summarize(doi):
     return jsonify({"doi": doi, "explanation": explanation})
 
 
+@app.route("/api/translate", methods=["POST"])
+def api_translate():
+    """Translate one article title and abstract to Simplified Chinese."""
+    data = request.get_json(silent=True) or {}
+    title = str(data.get("title") or "").strip()
+    summary = str(data.get("summary") or "").strip()
+
+    if not title and not summary:
+        return jsonify({"error": "No title or summary provided"}), 400
+
+    try:
+        translation = _translate_article_text(title, summary)
+        return jsonify({"translation": translation})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+def _translate_article_text(title, summary):
+    """Use the configured LLM to translate article title and abstract."""
+    from openai import OpenAI
+    from config import (
+        DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_TRANSLATE_MODEL,
+        TRANSLATE_SYSTEM_PROMPT, TRANSLATE_USER_PROMPT_TEMPLATE, render_prompt,
+    )
+
+    if not DEEPSEEK_API_KEY:
+        raise RuntimeError("DEEPSEEK_API_KEY is not configured")
+
+    client = OpenAI(api_key=DEEPSEEK_API_KEY, base_url=DEEPSEEK_BASE_URL)
+    user_msg = render_prompt(
+        TRANSLATE_USER_PROMPT_TEMPLATE,
+        title=title,
+        summary=summary,
+    )
+
+    resp = client.chat.completions.create(
+        model=DEEPSEEK_TRANSLATE_MODEL,
+        messages=[
+            {"role": "system", "content": TRANSLATE_SYSTEM_PROMPT},
+            {"role": "user", "content": user_msg},
+        ],
+        temperature=0.1,
+        max_tokens=3000,
+    )
+    content = resp.choices[0].message.content or ""
+    parsed = _parse_llm_json(content)
+
+    translated_title = str(
+        parsed.get("title") or parsed.get("translated_title") or ""
+    ).strip()
+    translated_summary = str(
+        parsed.get("summary") or parsed.get("translated_summary") or ""
+    ).strip()
+
+    if title and not translated_title:
+        raise ValueError("LLM response did not include a translated title")
+    if summary and not translated_summary:
+        raise ValueError("LLM response did not include a translated summary")
+
+    return {
+        "title": translated_title or title,
+        "summary": translated_summary or summary,
+    }
+
+
+def _parse_llm_json(content):
+    """Parse strict JSON, with a small fallback for fenced/model-prefixed JSON."""
+    try:
+        return json.loads(content)
+    except json.JSONDecodeError:
+        start = content.find("{")
+        end = content.rfind("}")
+        if start == -1 or end == -1 or end <= start:
+            raise ValueError("LLM response was not valid JSON")
+        return json.loads(content[start:end + 1])
+
+
+@app.route("/api/deep-analysis", methods=["POST"])
+def api_deep_analysis():
+    """Download full text, generate a Markdown report, and cache it by DOI."""
+    data = request.get_json(silent=True) or {}
+    article = _article_from_payload(data)
+    doi = article.get("doi", "")
+    if not doi:
+        return jsonify({"error": "No DOI provided"}), 400
+
+    refresh = bool(data.get("refresh"))
+    cache = _load_deep_cache(doi)
+    if cache and cache.get("report") and not refresh:
+        return jsonify({
+            "report": cache.get("report", ""),
+            "history": cache.get("history", []),
+            "cached": True,
+            "fulltext_status": cache.get("fulltext_status", ""),
+        })
+
+    try:
+        session = _get_session()
+        _load_cookies(session)
+        article = download_fulltext(article, session=session)
+        fulltext = article.get("fulltext", "") or article.get("summary", "")
+        report = _generate_deep_report(article, fulltext)
+
+        cache = {
+            "doi": doi,
+            "article": _cacheable_article(article),
+            "fulltext": fulltext,
+            "fulltext_path": article.get("fulltext_path", ""),
+            "pdf_path": article.get("pdf_path", ""),
+            "fulltext_status": _fulltext_status(fulltext),
+            "report": report,
+            "history": [],
+            "updated_at": datetime.now().isoformat(timespec="seconds"),
+        }
+        _save_deep_cache(doi, cache)
+
+        return jsonify({
+            "report": report,
+            "history": [],
+            "cached": False,
+            "fulltext_status": cache["fulltext_status"],
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/deep-chat", methods=["POST"])
+def api_deep_chat():
+    """Answer a follow-up question using cached report and full text."""
+    data = request.get_json(silent=True) or {}
+    doi = str(data.get("doi") or "").strip()
+    question = str(data.get("question") or "").strip()
+    if not doi:
+        return jsonify({"error": "No DOI provided"}), 400
+    if not question:
+        return jsonify({"error": "No question provided"}), 400
+
+    cache = _load_deep_cache(doi)
+    if not cache or not cache.get("report"):
+        return jsonify({"error": "Run deep analysis before asking follow-up questions"}), 400
+
+    try:
+        article = cache.get("article") or _article_from_payload(data)
+        history = cache.get("history", [])
+        answer = _answer_deep_question(
+            article=article,
+            report=cache.get("report", ""),
+            fulltext=cache.get("fulltext", ""),
+            history=history,
+            question=question,
+        )
+        history = history + [
+            {
+                "role": "user",
+                "content": question,
+                "created_at": datetime.now().isoformat(timespec="seconds"),
+            },
+            {
+                "role": "assistant",
+                "content": answer,
+                "created_at": datetime.now().isoformat(timespec="seconds"),
+            },
+        ]
+        cache["history"] = history
+        cache["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        _save_deep_cache(doi, cache)
+
+        return jsonify({"answer": answer, "history": history})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/deep-download/<path:doi>")
+def api_deep_download(doi):
+    """Download cached deep report and chat history as Markdown."""
+    cache = _load_deep_cache(doi)
+    if not cache or not cache.get("report"):
+        return jsonify({"error": "No deep analysis found"}), 404
+
+    md = _build_deep_markdown(cache)
+    article = cache.get("article", {})
+    filename = _build_pdf_filename({
+        "title": article.get("title", "deep-analysis"),
+        "journal": article.get("journal", ""),
+        "group": article.get("group", "analysis"),
+    }).replace(".pdf", "_deep_analysis.md")
+
+    from flask import Response
+    return Response(
+        md,
+        mimetype="text/markdown; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{quote(filename)}"'
+        },
+    )
+
+
+def _article_from_payload(data):
+    doi = str(data.get("doi") or "").strip()
+    title = str(data.get("title") or doi or "Article").strip()
+    summary = str(data.get("summary") or "").strip()
+    link = str(data.get("link") or "").strip()
+    if not link and doi:
+        nature_id = doi.split("/")[-1] if "/" in doi else doi
+        link = f"https://www.nature.com/articles/{nature_id}"
+
+    authors = data.get("authors") or []
+    if not isinstance(authors, list):
+        authors = [str(authors)]
+
+    return {
+        "doi": doi,
+        "title": title,
+        "summary": summary,
+        "link": link,
+        "journal": str(data.get("journal") or ""),
+        "published": str(data.get("published") or ""),
+        "authors": authors,
+        "group": str(data.get("group") or "unknown"),
+    }
+
+
+def _cacheable_article(article):
+    keys = [
+        "doi", "title", "summary", "link", "journal", "published", "authors",
+        "group", "pdf_path", "fulltext_path",
+    ]
+    return {k: article.get(k, [] if k == "authors" else "") for k in keys}
+
+
+def _deep_cache_path(doi):
+    slug = hashlib.md5(doi.encode("utf-8")).hexdigest()[:12]
+    return ARTICLES_DIR / f"{slug}_deep.json"
+
+
+def _load_deep_cache(doi):
+    path = _deep_cache_path(doi)
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def _save_deep_cache(doi, cache):
+    ARTICLES_DIR.mkdir(exist_ok=True)
+    _deep_cache_path(doi).write_text(
+        json.dumps(cache, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
+def _fulltext_status(fulltext):
+    if not fulltext:
+        return "empty"
+    if fulltext.startswith("[Download failed"):
+        return "download_failed"
+    if fulltext.startswith("[Full text not accessible"):
+        return "abstract_fallback"
+    return "fulltext"
+
+
+def _llm_client():
+    from openai import OpenAI
+    from config import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL
+
+    if not DEEPSEEK_API_KEY:
+        raise RuntimeError("DEEPSEEK_API_KEY is not configured")
+    return OpenAI(api_key=DEEPSEEK_API_KEY, base_url=DEEPSEEK_BASE_URL)
+
+
+def _generate_deep_report(article, fulltext):
+    from config import (
+        DEEPSEEK_DEEP_ANALYSIS_MODEL,
+        DEEP_ANALYSIS_SYSTEM_PROMPT,
+        DEEP_ANALYSIS_USER_PROMPT_TEMPLATE,
+        render_prompt,
+    )
+
+    client = _llm_client()
+    text_for_model = _fit_text(fulltext, max_chars=36000)
+    user_msg = render_prompt(
+        DEEP_ANALYSIS_USER_PROMPT_TEMPLATE,
+        title=article.get("title", ""),
+        journal=article.get("journal", ""),
+        doi=article.get("doi", ""),
+        link=article.get("link", ""),
+        summary=article.get("summary", ""),
+        fulltext=text_for_model,
+    )
+
+    resp = client.chat.completions.create(
+        model=DEEPSEEK_DEEP_ANALYSIS_MODEL,
+        messages=[
+            {"role": "system", "content": DEEP_ANALYSIS_SYSTEM_PROMPT},
+            {"role": "user", "content": user_msg},
+        ],
+        temperature=0.2,
+        max_tokens=4096,
+    )
+    return (resp.choices[0].message.content or "").strip()
+
+
+def _answer_deep_question(article, report, fulltext, history, question):
+    from config import (
+        DEEPSEEK_DEEP_ANALYSIS_MODEL,
+        DEEP_CHAT_SYSTEM_PROMPT,
+        DEEP_CHAT_USER_PROMPT_TEMPLATE,
+        DEEP_CHAT_EMPTY_HISTORY_TEXT,
+        render_prompt,
+    )
+
+    client = _llm_client()
+    excerpts = _relevant_excerpts(fulltext, question, max_chars=18000)
+    history_text = _format_history(history[-10:])
+    user_msg = render_prompt(
+        DEEP_CHAT_USER_PROMPT_TEMPLATE,
+        title=article.get("title", ""),
+        doi=article.get("doi", ""),
+        report=_fit_text(report, max_chars=12000),
+        excerpts=excerpts,
+        history=history_text or DEEP_CHAT_EMPTY_HISTORY_TEXT,
+        question=question,
+    )
+
+    resp = client.chat.completions.create(
+        model=DEEPSEEK_DEEP_ANALYSIS_MODEL,
+        messages=[
+            {"role": "system", "content": DEEP_CHAT_SYSTEM_PROMPT},
+            {"role": "user", "content": user_msg},
+        ],
+        temperature=0.2,
+        max_tokens=2048,
+    )
+    return (resp.choices[0].message.content or "").strip()
+
+
+def _fit_text(text, max_chars):
+    from config import TRUNCATED_TEXT_NOTICE_TEMPLATE
+
+    text = str(text or "").strip()
+    if len(text) <= max_chars:
+        return text
+    head = text[: int(max_chars * 0.7)]
+    tail = text[-int(max_chars * 0.25):]
+    return f"{head}{TRUNCATED_TEXT_NOTICE_TEMPLATE}{tail}"
+
+
+def _relevant_excerpts(fulltext, question, max_chars=18000):
+    text = str(fulltext or "").strip()
+    if not text:
+        return ""
+    if len(text) <= max_chars:
+        return text
+
+    terms = {
+        t.lower()
+        for t in re.findall(r"[A-Za-z][A-Za-z0-9_-]{3,}|[\u4e00-\u9fff]{2,}", question)
+    }
+    paragraphs = [p.strip() for p in re.split(r"\n{2,}", text) if p.strip()]
+    if not terms:
+        return _fit_text(text, max_chars)
+
+    scored = []
+    for idx, para in enumerate(paragraphs):
+        low = para.lower()
+        score = sum(1 for term in terms if term in low)
+        if score:
+            scored.append((score, idx, para))
+
+    if not scored:
+        return _fit_text(text, max_chars)
+
+    selected = []
+    used = 0
+    for _score, _idx, para in sorted(scored, key=lambda x: (-x[0], x[1])):
+        if used + len(para) > max_chars:
+            continue
+        selected.append(para)
+        used += len(para)
+        if used >= max_chars:
+            break
+
+    return "\n\n---\n\n".join(selected) or _fit_text(text, max_chars)
+
+
+def _format_history(history):
+    from config import DEEP_CHAT_HISTORY_ASSISTANT_LABEL, DEEP_CHAT_HISTORY_USER_LABEL
+
+    lines = []
+    for item in history:
+        role = (
+            DEEP_CHAT_HISTORY_USER_LABEL
+            if item.get("role") == "user"
+            else DEEP_CHAT_HISTORY_ASSISTANT_LABEL
+        )
+        lines.append(f"{role}: {item.get('content', '')}")
+    return "\n\n".join(lines)
+
+
+def _build_deep_markdown(cache):
+    article = cache.get("article", {})
+    lines = [
+        f"# {article.get('title', 'Deep Analysis')}",
+        "",
+        f"- 期刊：{article.get('journal', '')}",
+        f"- DOI：{article.get('doi', '')}",
+        f"- 链接：{article.get('link', '')}",
+        f"- 生成时间：{cache.get('updated_at', '')}",
+        "",
+        "---",
+        "",
+        cache.get("report", ""),
+    ]
+
+    history = cache.get("history", [])
+    if history:
+        lines.extend(["", "---", "", "# 后续对话", ""])
+        for item in history:
+            heading = "用户" if item.get("role") == "user" else "AI"
+            lines.extend([
+                f"## {heading}（{item.get('created_at', '')}）",
+                "",
+                item.get("content", ""),
+                "",
+            ])
+
+    return "\n".join(lines).strip() + "\n"
+
+
 @app.route("/api/download-pdf/<path:doi>")
 def api_download_pdf(doi):
     """Download PDF with naming: JournalAbbv_Title_Group.pdf"""
@@ -461,42 +869,28 @@ def api_download_all_pdfs():
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        # Re-fetch articles
         from datetime import timezone as tz, timedelta as td
         seen = set()
         cutoff = datetime.now(tz.utc) - td(days=LOOKBACK_DAYS)
 
         for journal_name, rss_url in JOURNALS.items():
-            feed = feedparser.parse(rss_url)
-            for entry in feed.entries:
-                doi = entry.get("prism_doi", entry.get("id", ""))
+            for article in parse_rss_feed(journal_name, rss_url):
+                doi = article["doi"]
                 if doi in seen:
                     continue
-                title = _sanitize(entry.get("title", ""))
-                summary_html = entry.get("summary", "")
-                summary = _sanitize(re.sub(r"<[^>]+>", "", summary_html))
-                if not _match_quantum(f"{title} {summary}"):
+                if not _match_quantum(f"{article['title']} {article['summary']}"):
                     continue
 
-                try:
-                    pub = datetime(*entry.published_parsed[:6], tzinfo=tz.utc)
-                except Exception:
-                    try:
-                        pub = datetime(*entry.updated_parsed[:6], tzinfo=tz.utc)
-                    except Exception:
-                        continue
-                if pub < cutoff:
+                pub_dt = article.get("published_dt")
+                if pub_dt is None or pub_dt < cutoff:
                     continue
 
-                authors = [a.get("name", "") for a in entry.get("authors", [])]
-                group = authors[-1].split()[-1] if authors else "unknown"
-                link = entry.get("link", "")
-
+                link = article["link"]
                 pdf_url = link.rstrip("/") + ".pdf"
                 try:
                     r = session.get(pdf_url, timeout=30)
                     if "application/pdf" in r.headers.get("Content-Type", "") and r.content.startswith(b"%PDF"):
-                        art = {"title": title, "journal": journal_name, "group": group}
+                        art = {"title": article["title"], "journal": journal_name, "group": article["group"]}
                         fn = _build_pdf_filename(art)
                         zf.writestr(fn, r.content)
                         seen.add(doi)
@@ -635,27 +1029,24 @@ def _llm_filter(articles):
     Each article gets a 'relevance' field with LLM judgment and reason.
     """
     from openai import OpenAI
-    from config import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL
+    from config import (
+        DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_FILTER_MODEL,
+        LLM_FILTER_PROMPT_TEMPLATE, render_prompt,
+    )
 
     client = OpenAI(api_key=DEEPSEEK_API_KEY, base_url=DEEPSEEK_BASE_URL)
     results = []
 
     for i, art in enumerate(articles):
         print(f"  LLM filter [{i+1}/{len(articles)}]: {art['title'][:70]}...")
-        prompt = (
-            f"Determine if the following academic paper is related to QUANTUM SCIENCE.\n\n"
-            f"Title: {art['title']}\n"
-            f"Abstract: {art['summary']}\n\n"
-            f"Quantum science includes: quantum computing, quantum communication, "
-            f"quantum sensing, quantum optics, quantum materials, quantum information, "
-            f"quantum cryptography, quantum simulation, quantum measurement, "
-            f"quantum dots, quantum wells, quantum photonics, quantum entanglement, "
-            f"superconducting qubits, trapped ions, topological quantum, etc.\n\n"
-            f"Answer ONLY with: YES or NO, followed by a brief one-sentence reason."
+        prompt = render_prompt(
+            LLM_FILTER_PROMPT_TEMPLATE,
+            title=art.get("title", ""),
+            summary=art.get("summary", ""),
         )
         try:
             resp = client.chat.completions.create(
-                model="deepseek-chat",
+                model=DEEPSEEK_FILTER_MODEL,
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.1,
                 max_tokens=100,
@@ -688,26 +1079,23 @@ def _llm_judge_all(articles):
     The frontend uses is_quantum_llm for its quantum/all toggle.
     """
     from openai import OpenAI
-    from config import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL
+    from config import (
+        DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_FILTER_MODEL,
+        LLM_FILTER_PROMPT_TEMPLATE, render_prompt,
+    )
 
     client = OpenAI(api_key=DEEPSEEK_API_KEY, base_url=DEEPSEEK_BASE_URL)
 
     for i, art in enumerate(articles):
         print(f"  LLM judge [{i+1}/{len(articles)}]: {art['title'][:70]}...")
-        prompt = (
-            f"Determine if the following academic paper is related to QUANTUM SCIENCE.\n\n"
-            f"Title: {art['title']}\n"
-            f"Abstract: {art['summary']}\n\n"
-            f"Quantum science includes: quantum computing, quantum communication, "
-            f"quantum sensing, quantum optics, quantum materials, quantum information, "
-            f"quantum cryptography, quantum simulation, quantum measurement, "
-            f"quantum dots, quantum wells, quantum photonics, quantum entanglement, "
-            f"superconducting qubits, trapped ions, topological quantum, etc.\n\n"
-            f"Answer ONLY with: YES or NO, followed by a brief one-sentence reason."
+        prompt = render_prompt(
+            LLM_FILTER_PROMPT_TEMPLATE,
+            title=art.get("title", ""),
+            summary=art.get("summary", ""),
         )
         try:
             resp = client.chat.completions.create(
-                model="deepseek-chat",
+                model=DEEPSEEK_FILTER_MODEL,
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.1,
                 max_tokens=100,
@@ -758,8 +1146,6 @@ def _find_article_by_doi(doi, title=None, summary=None, journal=None):
     Searches RSS feeds first. Falls back to constructing a Nature URL from the DOI.
     Optional title/summary/journal override (from frontend) skip the RSS lookup entirely.
     """
-    import feedparser
-
     # If frontend provided article data, use it directly
     if title and summary:
         nature_id = doi.split("/")[-1] if "/" in doi else doi
@@ -770,24 +1156,12 @@ def _find_article_by_doi(doi, title=None, summary=None, journal=None):
             "published": "", "authors": [], "group": "unknown",
         }
 
-    # Search RSS feeds
+    # Search RSS feeds via shared parser
     for journal_name, rss_url in JOURNALS.items():
-        feed = feedparser.parse(rss_url)
-        for entry in feed.entries:
-            if entry.get("prism_doi", entry.get("id", "")) == doi:
-                t = _sanitize(entry.get("title", ""))
-                summary_html = entry.get("summary", "")
-                s = _sanitize(re.sub(r"<[^>]+>", "", summary_html))
-                s = re.sub(r"^[^.]+\.[^.]+\.[^;]+;\s*doi:[\d./-]+\s*", "", s).strip()
-                authors = [a.get("name", "") for a in entry.get("authors", [])]
-                group = authors[-1].split()[-1] if authors else "unknown"
-                return {
-                    "doi": doi, "title": t, "summary": s,
-                    "link": entry.get("link", ""),
-                    "journal": journal_name,
-                    "published": entry.get("published", ""),
-                    "authors": authors, "group": group,
-                }
+        for article in parse_rss_feed(journal_name, rss_url):
+            if article.get("doi") == doi:
+                article.pop("published_dt", None)
+                return article
 
     # Fallback: construct Nature URL from DOI
     nature_id = doi.split("/")[-1] if "/" in doi else doi

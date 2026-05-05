@@ -4,6 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Quantum Paper Daily Digest</title>
+<script>
+window.MathJax = {
+  tex: {
+    inlineMath: [['$', '$'], ['\\(', '\\)']],
+    displayMath: [['$$', '$$'], ['\\[', '\\]']],
+    processEscapes: true,
+  },
+  options: {
+    skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'],
+  },
+  startup: {
+    typeset: false,
+  },
+};
+</script>
+<script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 body {
@@ -90,12 +106,65 @@ body {
 
 .abstract { color: #444; font-size: 0.9rem; background: #fafafa;
   padding: 0.8rem 1rem; border-radius: 6px; margin: 0.5rem 0; }
+.abstract mjx-container,
+.explanation mjx-container,
+.deep-report mjx-container,
+.deep-chat-message mjx-container {
+  overflow-x: auto; overflow-y: hidden; max-width: 100%;
+}
+.math-block {
+  overflow-x: auto; margin: 0.6rem 0;
+}
 
 .explanation { color: #222; font-size: 0.9rem; background: #f3e5f5;
   padding: 0.8rem 1rem; border-radius: 6px; margin: 0.5rem 0;
   line-height: 1.7; }
 
 .actions { display: flex; gap: 0.5rem; margin-top: 1rem; flex-wrap: wrap; }
+
+.deep-panel {
+  margin-top: 1rem; border-top: 1px solid #e0e7ff; padding-top: 1rem;
+}
+.deep-header {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 0.8rem; margin-bottom: 0.7rem;
+}
+.deep-title { font-weight: 700; color: #1a237e; font-size: 0.95rem; }
+.deep-actions { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.deep-status { font-size: 0.8rem; color: #666; }
+.deep-report,
+.deep-chat-log {
+  color: #222; font-size: 0.9rem; line-height: 1.7;
+}
+.deep-report {
+  background: #f8fbff; border-left: 3px solid #1a73e8;
+  padding: 0.9rem 1rem; border-radius: 4px;
+}
+.deep-report h2, .deep-report h3,
+.deep-chat-message h2, .deep-chat-message h3 {
+  font-size: 0.98rem; margin: 0.7rem 0 0.35rem;
+}
+.deep-report ul { padding-left: 1.2rem; }
+.deep-chat-log {
+  max-height: 420px; overflow-y: auto; padding-right: 0.3rem;
+  margin-top: 0.8rem;
+}
+.deep-chat-message {
+  border-left: 3px solid #dadce0; background: #fafafa;
+  padding: 0.65rem 0.8rem; border-radius: 4px; margin-bottom: 0.6rem;
+}
+.deep-chat-message.user { border-left-color: #0d904f; background: #f1f8f4; }
+.deep-chat-message.assistant { border-left-color: #673ab7; background: #fbf8ff; }
+.deep-chat-role { font-weight: 700; font-size: 0.78rem; color: #555; margin-bottom: 0.25rem; }
+.deep-chat-form {
+  display: flex; gap: 0.5rem; align-items: flex-end; margin-top: 0.8rem;
+}
+.deep-chat-form textarea {
+  flex: 1; min-height: 64px; max-height: 150px; resize: vertical;
+  border: 1px solid #ccd3e0; border-radius: 6px; padding: 0.55rem 0.65rem;
+  font-family: inherit; font-size: 0.9rem;
+}
+.deep-panel.collapsed .deep-body { display: none; }
 
 /* Loading */
 .spinner {
@@ -114,6 +183,18 @@ body {
 
 /* Messages */
 .empty-state { text-align: center; padding: 3rem; color: #888; }
+
+.journal-bar {
+  background: white; border-radius: 10px; padding: 0.8rem 1.5rem;
+  margin-bottom: 1.2rem; box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+  display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem;
+}
+.journal-bar .bar-label { font-weight: 600; font-size: 0.85rem; color: #666; margin-right: 0.3rem; }
+.journal-bar a {
+  font-size: 0.78rem; padding: 0.2rem 0.6rem; border-radius: 4px;
+  font-weight: 600; text-decoration: none; transition: opacity 0.2s;
+}
+.journal-bar a:hover { opacity: 0.75; }
 .toast {
   position: fixed; top: 1rem; right: 1rem; padding: 0.8rem 1.2rem;
   border-radius: 6px; color: white; font-size: 0.9rem; z-index: 999;
@@ -202,6 +283,9 @@ body {
     </div>
   </div>
 
+  <!-- Journal Links Bar -->
+  <div class="journal-bar" id="journalBar"></div>
+
   <!-- Results -->
   <div id="content">
     <div class="empty-state">Select filters above and click <b>Fetch Articles</b> to get started.</div>
@@ -231,9 +315,25 @@ const JOURNAL_CLASSES = {
 };
 let subTypes = ['Research Article', 'Review Article']; // 'News & Comment' disabled
 
+async function loadJournalBar() {
+  try {
+    const r = await fetch(BASE + '/api/journals');
+    const d = await r.json();
+    const bar = document.getElementById('journalBar');
+    let html = '<span class="bar-label">Journals:</span>';
+    d.journals.forEach(j => {
+      html += '<a href="' + j.url + '" target="_blank" class="journal-tag ' + j.css_class + '">' + j.name + '</a>';
+    });
+    bar.innerHTML = html;
+  } catch(e) {
+    // silently ignore — journal bar is cosmetic
+  }
+}
+
 // ---- Init ----
 async function init() {
   setDefaultDates();
+  await loadJournalBar();
   await checkLogin();
   // Login status determines whether fetch button is enabled
   // No auto-fetch — user must click the button
@@ -336,7 +436,415 @@ async function doLogin() {
 }
 
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
-function escapeHTML(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function escapeHTML(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+function escapeAttr(s) {
+  return escapeHTML(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+const pendingMathTypeset = new Set();
+
+function typesetMath(targets) {
+  const nodes = (Array.isArray(targets) ? targets : [targets]).filter(Boolean);
+  if (!nodes.length) return;
+  if (!window.MathJax || !window.MathJax.typesetPromise) {
+    nodes.forEach(node => pendingMathTypeset.add(node));
+    return;
+  }
+  try {
+    if (window.MathJax.typesetClear) window.MathJax.typesetClear(nodes);
+    window.MathJax.typesetPromise(nodes).catch(e => {
+      console.warn('MathJax typeset failed:', e);
+    });
+  } catch(e) {
+    console.warn('MathJax typeset failed:', e);
+  }
+}
+
+window.addEventListener('load', () => {
+  const nodes = Array.from(pendingMathTypeset).filter(node => document.body.contains(node));
+  pendingMathTypeset.clear();
+  typesetMath(nodes.length ? nodes : document.getElementById('content'));
+});
+
+function articleDomId(doi) {
+  return 'article-' + encodeURIComponent(doi || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+function articleIsChinese(article) {
+  return article._lang === 'zh' && article.translation;
+}
+
+function articleDisplayTitle(article) {
+  return articleIsChinese(article) ? article.translation.title : (article.title || '');
+}
+
+function articleDisplaySummary(article) {
+  return articleIsChinese(article) ? article.translation.summary : (article.summary || '');
+}
+
+function articleAbstractLabel(article) {
+  return articleIsChinese(article) ? '摘要' : 'Abstract';
+}
+
+function translationButtonLabel(article) {
+  if (article._translating) return '翻译中...';
+  if (articleIsChinese(article)) return '显示原文';
+  if (article._translationError && !article.translation) return '重试翻译';
+  return '显示中文';
+}
+
+function findArticleByDoi(doi) {
+  return getBaseArticles().find(a => a.doi === doi)
+    || allArticles.find(a => a.doi === doi)
+    || quantumArticles.find(a => a.doi === doi);
+}
+
+function updateArticleTranslationUI(article) {
+  const domId = articleDomId(article.doi);
+  const titleLink = document.getElementById(domId + '-title-link');
+  const abstractLabel = document.getElementById(domId + '-abstract-label');
+  const abstract = document.getElementById(domId + '-abstract');
+  const btn = document.getElementById(domId + '-translate-btn');
+
+  if (titleLink) titleLink.textContent = articleDisplayTitle(article);
+  if (abstractLabel) abstractLabel.textContent = articleAbstractLabel(article);
+  if (abstract) abstract.textContent = articleDisplaySummary(article);
+  if (btn) {
+    btn.textContent = translationButtonLabel(article);
+    btn.disabled = !!article._translating;
+  }
+  typesetMath([titleLink, abstract]);
+}
+
+async function toggleTranslation(doiEnc) {
+  const doi = decodeURIComponent(doiEnc);
+  const article = findArticleByDoi(doi);
+  if (!article) {
+    showToast('未找到这篇文章，无法翻译。', 'error');
+    return;
+  }
+
+  if (articleIsChinese(article)) {
+    article._lang = 'en';
+    updateArticleTranslationUI(article);
+    return;
+  }
+
+  if (article.translation) {
+    article._lang = 'zh';
+    article._translationError = '';
+    updateArticleTranslationUI(article);
+    return;
+  }
+
+  if (article._translating) return;
+  article._translating = true;
+  article._translationError = '';
+  updateArticleTranslationUI(article);
+
+  try {
+    const r = await fetch(BASE + '/api/translate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        doi: article.doi || '',
+        title: article.title || '',
+        summary: article.summary || '',
+      }),
+    });
+    const d = await r.json();
+    if (!r.ok || !d.translation) {
+      throw new Error(d.error || 'translation request failed');
+    }
+
+    article.translation = {
+      title: d.translation.title || article.title || '',
+      summary: d.translation.summary || article.summary || '',
+    };
+    article._lang = 'zh';
+    showToast('中文翻译完成', 'success');
+  } catch(e) {
+    article._translationError = e.message || String(e);
+    showToast('翻译失败：' + article._translationError, 'error');
+  } finally {
+    article._translating = false;
+    updateArticleTranslationUI(article);
+  }
+}
+
+function ensureDeepState(article) {
+  if (!article._deep) {
+    article._deep = {
+      open: false,
+      loading: false,
+      chatting: false,
+      report: '',
+      history: [],
+      error: '',
+      fulltextStatus: '',
+      cached: false,
+    };
+  }
+  return article._deep;
+}
+
+function deepButtonLabel(article) {
+  const state = article._deep;
+  if (state?.loading) return '分析中...';
+  if (state?.report && state.open) return '收起深入分析';
+  if (state?.report) return '展开深入分析';
+  if (state?.error) return '重试深入分析';
+  return '深入分析';
+}
+
+function articlePayload(article) {
+  return {
+    doi: article.doi || '',
+    title: article.title || '',
+    summary: article.summary || '',
+    link: article.link || '',
+    journal: article.journal || '',
+    published: article.published || '',
+    authors: article.authors || [],
+    group: article.group || 'unknown',
+  };
+}
+
+function fulltextStatusText(status) {
+  if (status === 'fulltext') return '已读取可访问全文';
+  if (status === 'abstract_fallback') return '全文不可访问，当前主要基于摘要';
+  if (status === 'download_failed') return '全文下载失败，当前主要基于摘要';
+  if (status === 'empty') return '未读取到正文';
+  return '';
+}
+
+function markdownToHTML(markdown) {
+  const escaped = escapeHTML(markdown || '').replace(/\r\n/g, '\n');
+  const blocks = escaped.split(/\n{2,}/).filter(Boolean);
+  return blocks.map(block => {
+    let b = block
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>');
+
+    if (/^\s*(\$\$[\s\S]*\$\$|\\\[[\s\S]*\\\])\s*$/.test(b)) {
+      return '<div class="math-block">' + b + '</div>';
+    }
+
+    if (/^### /m.test(b)) {
+      return b.replace(/^### (.+)$/gm, '<h3>$1</h3>').replace(/\n/g, '');
+    }
+    if (/^## /m.test(b)) {
+      return b.replace(/^## (.+)$/gm, '<h2>$1</h2>').replace(/\n/g, '');
+    }
+    if (/^# /m.test(b)) {
+      return b.replace(/^# (.+)$/gm, '<h2>$1</h2>').replace(/\n/g, '');
+    }
+
+    const lines = b.split('\n');
+    if (lines.every(line => /^\s*[-*] /.test(line))) {
+      return '<ul>' + lines.map(line =>
+        '<li>' + line.replace(/^\s*[-*] /, '') + '</li>'
+      ).join('') + '</ul>';
+    }
+
+    return '<p>' + b.replace(/\n/g, '<br>') + '</p>';
+  }).join('');
+}
+
+function renderChatHistory(history) {
+  if (!history || !history.length) {
+    return '<div class="deep-status">还没有追问。报告生成后，可以在这里继续讨论这篇文章。</div>';
+  }
+
+  return history.map(item => {
+    const role = item.role === 'user' ? 'user' : 'assistant';
+    const label = role === 'user' ? '你' : 'AI';
+    return `
+      <div class="deep-chat-message ${role}">
+        <div class="deep-chat-role">${label}</div>
+        <div>${markdownToHTML(item.content || '')}</div>
+      </div>`;
+  }).join('');
+}
+
+function renderDeepPanel(article) {
+  const state = article._deep;
+  if (!state || (!state.loading && !state.report && !state.error)) return '';
+
+  const doiEnc = encodeURIComponent(article.doi || '');
+  const domId = articleDomId(article.doi || '');
+  const collapsedClass = state.open ? '' : ' collapsed';
+  const status = fulltextStatusText(state.fulltextStatus);
+  const collapseLabel = state.open ? '折叠' : '展开';
+  const downloadBtn = state.report
+    ? `<button class="btn btn-outline btn-sm" onclick="downloadDeepMD('${doiEnc}')">下载 Markdown</button>`
+    : '';
+
+  let body = '';
+  if (state.loading) {
+    body = '<div class="deep-body"><div class="spinner"></div>'
+      + '<p class="deep-status" style="text-align:center">正在下载全文并生成深入分析报告...</p></div>';
+  } else if (state.error && !state.report) {
+    body = '<div class="deep-body"><div class="section-label" style="color:#d93025">'
+      + '深入分析失败：' + escapeHTML(state.error) + '</div></div>';
+  } else if (state.report) {
+    const chatBtnText = state.chatting ? '思考中...' : '发送';
+    const chatDisabled = state.chatting ? 'disabled' : '';
+    body = `
+      <div class="deep-body">
+        <div class="deep-report">${markdownToHTML(state.report)}</div>
+        <div class="section-label">继续追问</div>
+        <div class="deep-chat-log" id="${domId}-deep-chat-log">
+          ${renderChatHistory(state.history)}
+        </div>
+        <div class="deep-chat-form">
+          <textarea id="${domId}-deep-question" placeholder="针对这篇论文继续追问..."></textarea>
+          <button class="btn btn-primary btn-sm" id="${domId}-deep-ask-btn"
+            onclick="askDeepQuestion('${doiEnc}')" ${chatDisabled}>${chatBtnText}</button>
+        </div>
+      </div>`;
+  }
+
+  return `
+    <div class="deep-panel${collapsedClass}">
+      <div class="deep-header">
+        <div>
+          <div class="deep-title">深入分析</div>
+          ${status ? '<div class="deep-status">' + status + '</div>' : ''}
+        </div>
+        <div class="deep-actions">
+          ${downloadBtn}
+          <button class="btn btn-outline btn-sm" onclick="setDeepOpen('${doiEnc}', ${state.open ? 'false' : 'true'})">
+            ${collapseLabel}
+          </button>
+        </div>
+      </div>
+      ${body}
+    </div>`;
+}
+
+function updateDeepUI(article) {
+  const domId = articleDomId(article.doi || '');
+  const btn = document.getElementById(domId + '-deep-btn');
+  const slot = document.getElementById(domId + '-deep-slot');
+  const state = article._deep;
+
+  if (btn) {
+    btn.textContent = deepButtonLabel(article);
+    btn.disabled = !!state?.loading;
+  }
+  if (slot) {
+    slot.innerHTML = renderDeepPanel(article);
+    typesetMath(slot);
+  }
+}
+
+async function toggleDeepAnalysis(doiEnc) {
+  const doi = decodeURIComponent(doiEnc);
+  const article = findArticleByDoi(doi);
+  if (!article) {
+    showToast('未找到这篇文章，无法深入分析。', 'error');
+    return;
+  }
+
+  const state = ensureDeepState(article);
+  if (state.loading) return;
+
+  if (state.report) {
+    state.open = !state.open;
+    updateDeepUI(article);
+    return;
+  }
+
+  state.open = true;
+  state.loading = true;
+  state.error = '';
+  updateDeepUI(article);
+
+  try {
+    const r = await fetch(BASE + '/api/deep-analysis', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(articlePayload(article)),
+    });
+    const d = await r.json();
+    if (!r.ok || !d.report) {
+      throw new Error(d.error || 'deep analysis request failed');
+    }
+    state.report = d.report;
+    state.history = d.history || [];
+    state.fulltextStatus = d.fulltext_status || '';
+    state.cached = !!d.cached;
+    state.open = true;
+    showToast(d.cached ? '已加载缓存的深入分析' : '深入分析完成', 'success');
+  } catch(e) {
+    state.error = e.message || String(e);
+    showToast('深入分析失败：' + state.error, 'error');
+  } finally {
+    state.loading = false;
+    updateDeepUI(article);
+  }
+}
+
+function setDeepOpen(doiEnc, open) {
+  const article = findArticleByDoi(decodeURIComponent(doiEnc));
+  if (!article) return;
+  const state = ensureDeepState(article);
+  state.open = !!open;
+  updateDeepUI(article);
+}
+
+async function askDeepQuestion(doiEnc) {
+  const doi = decodeURIComponent(doiEnc);
+  const article = findArticleByDoi(doi);
+  if (!article) return;
+
+  const state = ensureDeepState(article);
+  const domId = articleDomId(article.doi || '');
+  const textarea = document.getElementById(domId + '-deep-question');
+  const question = (textarea?.value || '').trim();
+  if (!question) {
+    showToast('请输入要追问的问题。', 'info');
+    return;
+  }
+
+  state.chatting = true;
+  updateDeepUI(article);
+
+  try {
+    const r = await fetch(BASE + '/api/deep-chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...articlePayload(article), question }),
+    });
+    const d = await r.json();
+    if (!r.ok || !d.answer) {
+      throw new Error(d.error || 'chat request failed');
+    }
+    state.history = d.history || [
+      ...(state.history || []),
+      { role: 'user', content: question },
+      { role: 'assistant', content: d.answer },
+    ];
+    state.open = true;
+  } catch(e) {
+    showToast('追问失败：' + (e.message || e), 'error');
+  } finally {
+    state.chatting = false;
+    updateDeepUI(article);
+  }
+}
+
+function downloadDeepMD(doiEnc) {
+  const a = document.createElement('a');
+  a.href = BASE + '/api/deep-download/' + doiEnc;
+  a.download = '';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
 
 // ---- Type badge color ----
 function typeBadgeStyle(t) {
@@ -638,44 +1146,58 @@ function renderArticles(articles, meta) {
     const journalClass = journalClassName(a.journal);
     const pubDate = (a.published || '').slice(0, 10);
     const authors = (a.authors || []).join(', ');
+    const domId = articleDomId(a.doi || String(i));
+    const displayTitle = articleDisplayTitle(a);
+    const displaySummary = articleDisplaySummary(a);
+    const translateDisabled = a._translating ? 'disabled' : '';
 
     const isQ = a.is_quantum_llm !== undefined ? a.is_quantum_llm : a.is_quantum;
     const qLabel = currentMode === 'llm' ? 'AI-QUANTUM' : 'QUANTUM';
     html += `
-    <div class="article-card" id="card-${i}">
-      <span class="journal-tag ${journalClass}">${a.journal}</span>
+    <div class="article-card" id="card-${domId}">
+      <span class="journal-tag ${journalClass}">${escapeHTML(a.journal)}</span>
       ${isQ ? '<span style="font-size:0.7rem;padding:0.1rem 0.4rem;border-radius:3px;background:#e8f5e9;color:#2e7d32;margin-left:0.3rem;font-weight:600">' + qLabel + '</span>' : ''}
-      <span style="font-size:0.75rem;padding:0.1rem 0.4rem;border-radius:3px;font-weight:600;margin-left:0.5rem;${typeBadgeStyle(a.article_type)}">${typeDisplayName(a.article_type)}</span>
-      <h3><a href="${a.link}" target="_blank" title="Open original article on Nature">${a.title}</a></h3>
+      <span style="font-size:0.75rem;padding:0.1rem 0.4rem;border-radius:3px;font-weight:600;margin-left:0.5rem;${typeBadgeStyle(a.article_type)}">${escapeHTML(typeDisplayName(a.article_type))}</span>
+      <h3><a id="${domId}-title-link" href="${escapeAttr(a.link || '#')}" target="_blank" title="Open original article on Nature">${escapeHTML(displayTitle)}</a></h3>
       <div class="meta">
-        <span>${pubDate}</span>
-        <span>DOI: ${a.doi}</span>
-        <span>${authors.slice(0, 120)}${authors.length > 120 ? '...' : ''}</span>
+        <span>${escapeHTML(pubDate)}</span>
+        <span>DOI: ${escapeHTML(a.doi || '')}</span>
+        <span>${escapeHTML(authors.slice(0, 120))}${authors.length > 120 ? '...' : ''}</span>
         ${a.relevance && currentMode === 'llm' ? '<br><span style="color:#0d904f;font-size:0.8rem">AI: ' + escapeHTML(a.relevance) + '</span>' : ''}
       </div>
-      <div class="section-label">Abstract</div>
-      <div class="abstract">${a.summary}</div>
+      <div class="section-label" id="${domId}-abstract-label">${articleAbstractLabel(a)}</div>
+      <div class="abstract" id="${domId}-abstract">${escapeHTML(displaySummary)}</div>
       <div id="explanation-${i}"></div>
       <div class="actions">
-        <a href="${a.link}" target="_blank" class="btn btn-outline btn-sm" style="text-decoration:none">
+        <a href="${escapeAttr(a.link || '#')}" target="_blank" class="btn btn-outline btn-sm" style="text-decoration:none">
           Original Article
         </a>
-        <button class="btn btn-outline btn-sm" onclick="downloadPDF('${encodeURIComponent(a.doi)}')">
+        <button class="btn btn-outline btn-sm" onclick="downloadPDF('${encodeURIComponent(a.doi || '')}')">
           Download PDF
         </button>
-        <button class="btn btn-outline btn-sm" onclick="summarize('${encodeURIComponent(a.doi)}', ${i})">
+        <button class="btn btn-outline btn-sm" id="${domId}-translate-btn"
+          onclick="toggleTranslation('${encodeURIComponent(a.doi || '')}')" ${translateDisabled}>
+          ${translationButtonLabel(a)}
+        </button>
+        <button class="btn btn-outline btn-sm" onclick="summarize('${encodeURIComponent(a.doi || '')}', ${i})">
           AI Explain
         </button>
+        <button class="btn btn-outline btn-sm" id="${domId}-deep-btn"
+          onclick="toggleDeepAnalysis('${encodeURIComponent(a.doi || '')}')" ${a._deep?.loading ? 'disabled' : ''}>
+          ${deepButtonLabel(a)}
+        </button>
         <button class="btn btn-outline btn-sm" id="mdBtn-${i}"
-          onclick="downloadMD('${encodeURIComponent(a.doi)}', ${i})" disabled>
+          onclick="downloadMD('${encodeURIComponent(a.doi || '')}', ${i})" disabled>
           Download MD
         </button>
       </div>
+      <div id="${domId}-deep-slot">${renderDeepPanel(a)}</div>
     </div>`;
     });
   }
 
   c.innerHTML = html;
+  typesetMath(c);
 }
 
 // ---- AI Explain ----
@@ -707,6 +1229,7 @@ async function summarize(doiEnc, idx) {
       div.innerHTML = '<div class="section-label">Explanation</div>'
         + '<div class="explanation">' + text + '</div>';
       document.getElementById('mdBtn-' + idx).disabled = false;
+      typesetMath(div);
     } else {
       div.innerHTML = '<div class="section-label" style="color:#d93025">'
         + 'Explanation failed: ' + (d.error || 'unknown') + '</div>';

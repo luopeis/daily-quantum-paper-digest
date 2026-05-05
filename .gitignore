@@ -1,6 +1,7 @@
 .env
 articles/*.txt
 articles/*.pdf
+articles/*_deep.json
 articles/.article_meta_cache.json
 reports/*
 __pycache__/

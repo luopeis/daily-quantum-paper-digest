@@ -39,6 +39,54 @@ def _match_quantum(text):
     return any(kw in text_lower for kw in QUANTUM_KEYWORDS)
 
 
+def parse_rss_feed(journal_name, rss_url):
+    """Parse a single RSS feed and return all entries as article dicts.
+
+    Returns raw entries without any filtering — callers are responsible for
+    date-range, keyword, and seen-DOI filtering.
+    """
+    feed = feedparser.parse(rss_url)
+    articles = []
+    for entry in feed.entries:
+        doi = entry.get("prism_doi", entry.get("id", ""))
+        title = _sanitize(entry.get("title", ""))
+        summary_html = entry.get("summary", "")
+        summary = _sanitize(re.sub(r"<[^>]+>", "", summary_html))
+        # Remove journal prefix from summary (e.g. "Nature Photonics, Published online: 27 April 2026; doi:...")
+        summary = re.sub(r"^[^.]+\.[^.]+\.[^;]+;\s*doi:[\d./-]+\s*", "", summary).strip()
+        if not summary:
+            summary = _sanitize(re.sub(r"<[^>]+>", "", summary_html))
+        link = entry.get("link", "")
+
+        try:
+            pub_date = datetime(*entry.published_parsed[:6], tzinfo=timezone.utc)
+        except Exception:
+            try:
+                pub_date = datetime(*entry.updated_parsed[:6], tzinfo=timezone.utc)
+            except Exception:
+                raw_date = entry.get("updated", "") or entry.get("dc_date", "") or entry.get("published", "")
+                try:
+                    pub_date = datetime.strptime(raw_date[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+                except Exception:
+                    pub_date = None
+
+        authors = [a.get("name", "") for a in entry.get("authors", [])]
+        group = authors[-1].split()[-1] if authors else "unknown"
+
+        articles.append({
+            "doi": doi,
+            "title": title,
+            "summary": summary,
+            "link": link,
+            "journal": journal_name,
+            "published": pub_date.isoformat() if pub_date else "",
+            "published_dt": pub_date,
+            "authors": authors,
+            "group": group,
+        })
+    return articles
+
+
 def fetch_articles(days=None):
     seen = _load_seen()
     results = []
@@ -46,51 +94,22 @@ def fetch_articles(days=None):
     cutoff = datetime.now(timezone.utc) - timedelta(days=d)
 
     for journal_name, rss_url in JOURNALS.items():
-        feed = feedparser.parse(rss_url)
-        for entry in feed.entries:
-            doi = entry.get("prism_doi", entry.get("id", ""))
+        for article in parse_rss_feed(journal_name, rss_url):
+            doi = article["doi"]
             if doi in seen:
                 continue
 
-            title = _sanitize(entry.get("title", ""))
-            summary_html = entry.get("summary", "")
-            summary = _sanitize(re.sub(r"<[^>]+>", "", summary_html))
-            # Remove journal prefix from summary (e.g. "Nature Photonics, Published online: 27 April 2026; doi:...")
-            summary = re.sub(r"^[^.]+\.[^.]+\.[^;]+;\s*doi:[\d./-]+\s*", "", summary).strip()
-            if not summary:
-                summary = _sanitize(re.sub(r"<[^>]+>", "", summary_html))
-            link = entry.get("link", "")
-
-            try:
-                pub_date = datetime(*entry.published_parsed[:6], tzinfo=timezone.utc)
-            except Exception:
-                try:
-                    pub_date = datetime(*entry.updated_parsed[:6], tzinfo=timezone.utc)
-                except Exception:
-                    raw_date = entry.get("updated", "") or entry.get("dc_date", "") or entry.get("published", "")
-                    try:
-                        pub_date = datetime.strptime(raw_date[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
-                    except Exception:
-                        pub_date = None
-
-            title_summary = f"{title} {summary}"
+            title_summary = f"{article['title']} {article['summary']}"
             if not _match_quantum(title_summary):
                 continue
 
-            if pub_date and pub_date < cutoff:
+            pub_dt = article.pop("published_dt", None)
+            if pub_dt and pub_dt < cutoff:
                 continue
 
-            authors = [a.get("name", "") for a in entry.get("authors", [])]
-
-            results.append({
-                "doi": doi,
-                "title": title,
-                "summary": summary,
-                "link": link,
-                "journal": journal_name,
-                "published": pub_date.isoformat() if pub_date else "",
-                "authors": authors,
-            })
+            article.pop("published_dt", None)
+            # article.pop("group", None)
+            results.append(article)
             seen.add(doi)
 
     results.sort(key=lambda a: a["published"], reverse=True)
