@@ -19,7 +19,7 @@ from config import (
 )
 from fetcher import (
     _sanitize, _get_session, _match_quantum, CACHE_FILE, parse_rss_feed,
-    download_fulltext,
+    download_fulltext, discover_pdf_urls,
 )
 from summarizer import summarize_article
 
@@ -855,21 +855,40 @@ def api_download_pdf(doi):
     })
     _load_cookies(session)
 
-    from urllib.parse import urljoin
-    pdf_url = article["link"].rstrip("/") + ".pdf"
+    # Clean session for OA fallback
+    clean = requests.Session()
+    clean.headers.update({
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+    })
+
+    # Discover real PDF URLs from the article page (citation_pdf_url meta etc.)
+    pdf_urls, _soup, session = discover_pdf_urls(article["link"], session)
+
+    def _try_download_pdf(sess, urls):
+        """Try each URL in order, return PDF content or None."""
+        for url in urls:
+            try:
+                resp = sess.get(url, timeout=60)
+                ct = resp.headers.get("Content-Type", "")
+                if "application/pdf" in ct and resp.content.startswith(b"%PDF"):
+                    return resp.content
+            except Exception:
+                continue
+        return None
 
     try:
-        resp = session.get(pdf_url, timeout=60)
-        ct = resp.headers.get("Content-Type", "")
-        if "application/pdf" not in ct or not resp.content.startswith(b"%PDF"):
+        content = _try_download_pdf(session, pdf_urls)
+        if content is None:
+            content = _try_download_pdf(clean, pdf_urls)
+
+        if content is None:
             return jsonify({"error": "PDF not accessible. Login may have expired."}), 403
 
-        # Build clean filename
         filename = _build_pdf_filename(article)
 
         from flask import Response
         return Response(
-            resp.content,
+            content,
             mimetype="application/pdf",
             headers={
                 "Content-Disposition": f'attachment; filename="{quote(filename)}"'
@@ -890,6 +909,21 @@ def api_download_all_pdfs():
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
     })
     _load_cookies(session)
+    clean_session = requests.Session()
+    clean_session.headers.update({
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+    })
+
+    def _try_download_pdf(sess, urls):
+        """Try each URL in order, return PDF content or None."""
+        for url in urls:
+            try:
+                r = sess.get(url, timeout=30)
+                if "application/pdf" in r.headers.get("Content-Type", "") and r.content.startswith(b"%PDF"):
+                    return r.content
+            except Exception:
+                continue
+        return None
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -910,16 +944,19 @@ def api_download_all_pdfs():
                     continue
 
                 link = article["link"]
-                pdf_url = link.rstrip("/") + ".pdf"
-                try:
-                    r = session.get(pdf_url, timeout=30)
-                    if "application/pdf" in r.headers.get("Content-Type", "") and r.content.startswith(b"%PDF"):
-                        art = {"title": article["title"], "journal": journal_name, "group": article["group"]}
-                        fn = _build_pdf_filename(art)
-                        zf.writestr(fn, r.content)
-                        seen.add(doi)
-                except Exception:
-                    continue
+                pdf_urls = [link.rstrip("/") + ".pdf"]
+                content = _try_download_pdf(session, pdf_urls)
+                if content is None:
+                    # Discover real PDF URL from article page (e.g. citation_pdf_url for OA)
+                    pdf_urls2, _soup, _s = discover_pdf_urls(link, session)
+                    content = _try_download_pdf(session, pdf_urls2)
+                if content is None:
+                    content = _try_download_pdf(clean_session, pdf_urls)
+                if content is not None:
+                    art = {"title": article["title"], "journal": journal_name, "group": article["group"]}
+                    fn = _build_pdf_filename(art)
+                    zf.writestr(fn, content)
+                    seen.add(doi)
 
     buf.seek(0)
     today = datetime.now().strftime("%Y-%m-%d")
@@ -954,6 +991,22 @@ def api_download_selected_pdfs():
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
     })
     _load_cookies(session)
+    clean_session = requests.Session()
+    clean_session.headers.update({
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+    })
+
+    def _try_download_pdf(sess, urls):
+        """Try each URL in order, return PDF content or None."""
+        for url in urls:
+            try:
+                r = sess.get(url, timeout=30)
+                ct = r.headers.get("Content-Type", "")
+                if "application/pdf" in ct and r.content.startswith(b"%PDF"):
+                    return r.content
+            except Exception:
+                continue
+        return None
 
     buf = io.BytesIO()
     downloaded = 0
@@ -967,18 +1020,23 @@ def api_download_selected_pdfs():
                 nature_id = doi.split("/")[-1] if "/" in doi else doi
                 link = f"https://www.nature.com/articles/{nature_id}"
 
-            pdf_url = link.rstrip("/") + ".pdf"
+            pdf_urls = [link.rstrip("/") + ".pdf"]
 
             try:
-                resp = session.get(pdf_url, timeout=30)
-                ct = resp.headers.get("Content-Type", "")
-                if "application/pdf" in ct and resp.content.startswith(b"%PDF"):
+                content = _try_download_pdf(session, pdf_urls)
+                if content is None:
+                    # Discover real PDF URL from article page (e.g. citation_pdf_url for OA)
+                    pdf_urls2, _soup, _s = discover_pdf_urls(link, session)
+                    content = _try_download_pdf(session, pdf_urls2)
+                if content is None:
+                    content = _try_download_pdf(clean_session, pdf_urls)
+                if content is not None:
                     filename = _build_pdf_filename(art)
                     # Avoid duplicate filenames in ZIP
                     if filename in zf.namelist():
                         base = filename.rsplit(".", 1)[0]
                         filename = f"{base}_{doi.split('/')[-1][:8]}.pdf"
-                    zf.writestr(filename, resp.content)
+                    zf.writestr(filename, content)
                     downloaded += 1
                 else:
                     failed += 1

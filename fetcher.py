@@ -126,7 +126,48 @@ def _get_session():
     return session
 
 
-def download_pdf(article, session=None):
+def discover_pdf_urls(article_url, session=None):
+    """Fetch article page and extract real PDF URLs from meta tags / links.
+
+    Returns (pdf_urls, soup, session) where pdf_urls is a list of URLs to try
+    and soup is the parsed HTML for reuse by callers.
+    """
+    if session is None:
+        session = _get_session()
+
+    base = article_url.rstrip("/")
+    urls = [base + ".pdf"]
+    soup = None
+
+    try:
+        resp = session.get(article_url, timeout=30)
+        resp.raise_for_status()
+
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup(resp.text, "html.parser")
+
+        # 1) citation_pdf_url meta tag (most reliable, works for OA)
+        meta_pdf = soup.find("meta", attrs={"name": "citation_pdf_url"})
+        if meta_pdf and meta_pdf.get("content"):
+            meta_url = meta_pdf["content"]
+            if meta_url not in urls:
+                urls.insert(0, meta_url)
+
+        # 2) Download PDF link / button from the page
+        for a in soup.find_all("a", href=True):
+            href = a["href"]
+            text = a.get_text(strip=True).lower()
+            if ".pdf" in href and ("download" in text or "pdf" in text):
+                full = href if href.startswith("http") else f"https://www.nature.com{href}"
+                if full not in urls:
+                    urls.append(full)
+    except Exception as e:
+        print(f"    Failed to fetch article page for PDF discovery: {e}")
+
+    return urls, soup, session
+
+
+def download_pdf(article, session=None, extra_urls=None):
     """Download the PDF version from Nature. Returns local path or None."""
     if session is None:
         session = _get_session()
@@ -134,38 +175,76 @@ def download_pdf(article, session=None):
     slug = hashlib.md5(article["doi"].encode()).hexdigest()[:10]
     pdf_path = ARTICLES_DIR / f"{slug}.pdf"
 
-    pdf_url = article["link"].rstrip("/") + ".pdf"
+    base = article["link"].rstrip("/")
+    urls = [base + ".pdf", base + "_reference.pdf"]
+    if extra_urls:
+        for u in extra_urls:
+            if u not in urls:
+                urls.append(u)
+
+    def _try_fetch(sess, urls_to_try):
+        resp = None
+        head = b""
+        for pdf_url in urls_to_try:
+            try:
+                r = sess.get(pdf_url, timeout=60, stream=True)
+            except requests.RequestException as e:
+                print(f"    PDF URL {pdf_url[:80]}... → {e}")
+                continue
+            if r.status_code != 200:
+                print(f"    PDF URL {pdf_url[:80]}... → HTTP {r.status_code}")
+                r.close()
+                continue
+            ct = r.headers.get("Content-Type", "")
+            if "application/pdf" in ct:
+                resp = r
+                break
+            try:
+                h = r.raw.read(1024, decode_content=True)
+            except Exception:
+                r.close()
+                continue
+            if h.startswith(b"%PDF"):
+                head = h
+                resp = r
+                break
+            r.close()
+        return resp, head
+
+    def _is_valid_pdf(resp, head):
+        """Check whether the response actually contains a PDF."""
+        if resp is None:
+            return False, head
+        if not head:
+            try:
+                head = resp.raw.read(1024, decode_content=True)
+            except Exception:
+                return False, head
+        return head.startswith(b"%PDF"), head
 
     try:
-        resp = session.get(pdf_url, timeout=60, stream=True)
-        content_type = resp.headers.get("Content-Type", "")
+        resp, head = _try_fetch(session, urls)
+        ok, head = _is_valid_pdf(resp, head)
 
-        is_pdf = "application/pdf" in content_type
-        if resp.status_code != 200:
-            print(f"    PDF not available (HTTP {resp.status_code})")
+        # Fallback: try with a clean session (no cookies) —
+        # some OA articles serve PDF directly without auth wall.
+        if not ok:
+            if resp is not None:
+                resp.close()
+            clean = _get_session()
+            resp, head = _try_fetch(clean, urls)
+            ok, head = _is_valid_pdf(resp, head)
+
+        if not ok:
+            if resp is not None:
+                resp.close()
+            print(f"    PDF not accessible (all URLs/fallbacks failed)")
             return None
 
-        # Read first chunk to verify magic bytes
-        first_chunk = resp.raw.read(1024, decode_content=True)
-        peek = resp.raw.peek(1024) if hasattr(resp.raw, 'peek') else b''
-        magic_check = first_chunk[:1024]
-        if not is_pdf and not magic_check.startswith(b"%PDF"):
-            print(f"    PDF not accessible (paywall) — content is {content_type[:40] or 'HTML/login page'}")
-            return None
-
-        # Write the PDF
         with open(pdf_path, "wb") as f:
-            f.write(magic_check)
+            f.write(head)
             for chunk in resp.iter_content(chunk_size=8192):
                 f.write(chunk)
-
-        # Final check: verify file starts with %PDF
-        with open(pdf_path, "rb") as f:
-            header = f.read(4)
-        if header != b"%PDF":
-            pdf_path.unlink()
-            print(f"    PDF not accessible (invalid file)")
-            return None
 
         article["pdf_path"] = str(pdf_path)
         size_kb = pdf_path.stat().st_size / 1024
@@ -246,15 +325,18 @@ def download_fulltext(article, session=None):
     if session is None:
         session = _get_session()
 
-    # Download PDF for user access (not used for text extraction)
-    download_pdf(article, session)
-
     try:
-        resp = session.get(article["link"], timeout=30)
-        resp.raise_for_status()
+        # Fetch article page + discover real PDF URLs (citation_pdf_url etc.)
+        pdf_urls, soup, session = discover_pdf_urls(article["link"], session)
 
-        from bs4 import BeautifulSoup
-        soup = BeautifulSoup(resp.text, "html.parser")
+        # Download PDF for user access (not used for text extraction)
+        download_pdf(article, session, extra_urls=pdf_urls)
+
+        if soup is None:
+            # Page fetch failed — cannot extract text
+            _cache_fulltext(article["doi"], "")
+            article["fulltext_path"] = ""
+            return article
 
         # Locate the main article body
         article_body = soup.find("div", id="article-body")
