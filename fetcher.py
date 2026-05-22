@@ -8,7 +8,10 @@ from pathlib import Path
 import feedparser
 import requests
 
-from config import JOURNALS, QUANTUM_KEYWORDS, LOOKBACK_DAYS, ARTICLES_DIR
+from config import (
+    JOURNALS, QUANTUM_KEYWORDS, LOOKBACK_DAYS, ARTICLES_DIR,
+    ENABLE_PDF_DOWNLOADS,
+)
 
 
 CACHE_FILE = ARTICLES_DIR / ".seen_dois.json"
@@ -329,8 +332,10 @@ def download_fulltext(article, session=None):
         # Fetch article page + discover real PDF URLs (citation_pdf_url etc.)
         pdf_urls, soup, session = discover_pdf_urls(article["link"], session)
 
-        # Download PDF for user access (not used for text extraction)
-        download_pdf(article, session, extra_urls=pdf_urls)
+        # PDF is not used for text extraction. Keep it local-only so hosted
+        # deployments do not attempt institutional/PDF access.
+        if ENABLE_PDF_DOWNLOADS:
+            download_pdf(article, session, extra_urls=pdf_urls)
 
         if soup is None:
             # Page fetch failed — cannot extract text
