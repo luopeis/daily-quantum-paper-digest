@@ -15,7 +15,7 @@ from flask import Flask, jsonify, request, send_file, send_from_directory
 from auth import authenticate, _load_cookies, COOKIE_FILE
 from config import (
     ARTICLES_DIR, REPORTS_DIR, JOURNALS, QUANTUM_KEYWORDS,
-    LOOKBACK_DAYS, BASE_DIR,
+    LOOKBACK_DAYS, BASE_DIR, ENABLE_PDF_DOWNLOADS, ENABLE_BROWSER_LOGIN,
 )
 from fetcher import (
     _sanitize, _get_session, _match_quantum, CACHE_FILE, parse_rss_feed,
@@ -50,7 +50,7 @@ def api_journals():
 @app.route("/api/login-status")
 def login_status():
     ok = False
-    if COOKIE_FILE.exists():
+    if ENABLE_PDF_DOWNLOADS and COOKIE_FILE.exists():
         s = requests.Session()
         _load_cookies(s)
         try:
@@ -61,12 +61,22 @@ def login_status():
             ok = "application/pdf" in r.headers.get("Content-Type", "")
         except Exception:
             pass
-    return jsonify({"logged_in": ok})
+    return jsonify({
+        "logged_in": ok,
+        "pdf_downloads_enabled": ENABLE_PDF_DOWNLOADS,
+        "browser_login_enabled": ENABLE_BROWSER_LOGIN,
+    })
 
 
 @app.route("/api/login")
 def api_login():
     """Trigger browser login in background thread."""
+    if not ENABLE_BROWSER_LOGIN:
+        return jsonify({
+            "success": False,
+            "message": "Browser login is disabled in this deployment.",
+        }), 403
+
     result = {"success": False, "message": ""}
 
     def do_login():
@@ -843,6 +853,11 @@ def _build_deep_markdown(cache):
 @app.route("/api/download-pdf/<path:doi>")
 def api_download_pdf(doi):
     """Download PDF with naming: JournalAbbv_Title_Group.pdf"""
+    if not ENABLE_PDF_DOWNLOADS:
+        return jsonify({
+            "error": "PDF downloads are disabled on the hosted site. Run the app locally to download PDFs.",
+        }), 403
+
     # Find article metadata
     article = _find_article_by_doi(doi)
     if not article:
@@ -901,6 +916,11 @@ def api_download_pdf(doi):
 @app.route("/api/download-all-pdfs")
 def api_download_all_pdfs():
     """Download all current articles as PDFs (ZIP)."""
+    if not ENABLE_PDF_DOWNLOADS:
+        return jsonify({
+            "error": "PDF downloads are disabled on the hosted site. Run the app locally to download PDFs.",
+        }), 403
+
     import io
     import zipfile
 
@@ -977,6 +997,11 @@ def api_download_selected_pdfs():
     POST body: { "articles": [{ "doi":..., "link":..., "title":..., "journal":..., "group":... }, ...] }
     Returns ZIP of all accessible PDFs.
     """
+    if not ENABLE_PDF_DOWNLOADS:
+        return jsonify({
+            "error": "PDF downloads are disabled on the hosted site. Run the app locally to download PDFs.",
+        }), 403
+
     import io
     import zipfile
 

@@ -226,7 +226,7 @@ body {
         <span class="login-dot off" id="loginDot"></span>
         <span id="loginText" style="font-size:0.9rem">Checking login...</span>
       </span>
-      <button class="btn btn-outline btn-sm" onclick="doLogin()" id="loginBtn">Login via CSTCloud</button>
+      <button class="btn btn-outline btn-sm" onclick="doLogin()" id="loginBtn">Login</button>
     </div>
 
     <!-- Row 2: Date range -->
@@ -302,6 +302,8 @@ let currentDays = 3;
 let customStart = '';
 let customEnd = '';
 let subJournal = 'all';       // sub-filter journal
+let pdfDownloadsEnabled = true;
+let browserLoginEnabled = true;
 const ARTICLE_TYPES = ['Research Article', 'Review Article', 'Other'];
 const JOURNAL_CLASSES = {
   'Nature': 'nature',
@@ -394,16 +396,26 @@ async function checkLogin() {
     const dot = document.getElementById('loginDot');
     const txt = document.getElementById('loginText');
     const btn = document.getElementById('fetchBtn');
+    const loginBtn = document.getElementById('loginBtn');
+    pdfDownloadsEnabled = d.pdf_downloads_enabled !== false;
+    browserLoginEnabled = d.browser_login_enabled !== false;
+    if (!pdfDownloadsEnabled) {
+      dot.className = 'login-dot off';
+      txt.textContent = 'Hosted mode: PDF downloads are local-only';
+      btn.disabled = false;
+      loginBtn.style.display = 'none';
+      return false;
+    }
     if (d.logged_in) {
       dot.className = 'login-dot on';
       txt.textContent = 'Logged in — PDF download available';
       btn.disabled = false;
-      document.getElementById('loginBtn').textContent = 'Re-login';
+      loginBtn.textContent = 'Login';
     } else {
       dot.className = 'login-dot off';
       txt.textContent = 'Not logged in — PDF download unavailable';
       btn.disabled = false; // allow fetch even without login
-      document.getElementById('loginBtn').textContent = 'Login via CSTCloud';
+      loginBtn.textContent = 'Re-login';
     }
     return d.logged_in;
   } catch(e) {
@@ -414,6 +426,10 @@ async function checkLogin() {
 }
 
 async function doLogin() {
+  if (!browserLoginEnabled) {
+    showToast('Browser login is available only when running locally.', 'info');
+    return;
+  }
   showToast('Opening browser for login...', 'info');
   document.getElementById('loginBtn').disabled = true;
   try {
@@ -1064,6 +1080,10 @@ function onSubTypeChange() {
 }
 
 function downloadDisplayedPDFs() {
+  if (!pdfDownloadsEnabled) {
+    showToast('PDF downloads are available only when running locally.', 'info');
+    return;
+  }
   const articles = applySubFilters();
   if (!articles.length) return;
 
@@ -1145,7 +1165,9 @@ function renderArticles(articles, meta) {
   html += '<label style="cursor:pointer;font-size:0.85rem"><input type="checkbox" name="subtype" value="Other" ' + chkOther + ' onchange="onSubTypeChange()"> Other</label>';
   // html += '<label style="cursor:pointer;font-size:0.85rem"><input type="checkbox" name="subtype" value="News & Comment" ' + chkNews + ' onchange="onSubTypeChange()"> News & Views</label>';
   // Download button
-  html += '<button class="btn btn-success btn-sm" id="dlDisplayedBtn" onclick="downloadDisplayedPDFs()" style="margin-left:auto">Download All (' + totalFiltered + ')</button>';
+  if (pdfDownloadsEnabled) {
+    html += '<button class="btn btn-success btn-sm" id="dlDisplayedBtn" onclick="downloadDisplayedPDFs()" style="margin-left:auto">Download All (' + totalFiltered + ')</button>';
+  }
   html += '</div>';
   html += '</div>';
 
@@ -1191,9 +1213,9 @@ function renderArticles(articles, meta) {
         <a href="${escapeAttr(a.link || '#')}" target="_blank" class="btn btn-outline btn-sm" style="text-decoration:none">
           Original Article
         </a>
-        <button class="btn btn-outline btn-sm" onclick="downloadPDF('${encodeURIComponent(a.doi || '')}')">
+        ${pdfDownloadsEnabled ? `<button class="btn btn-outline btn-sm" onclick="downloadPDF('${encodeURIComponent(a.doi || '')}')">
           Download PDF
-        </button>
+        </button>` : ''}
         <button class="btn btn-outline btn-sm" id="${domId}-translate-btn"
           onclick="toggleTranslation('${encodeURIComponent(a.doi || '')}')" ${translateDisabled}>
           ${translationButtonLabel(a)}
@@ -1260,6 +1282,10 @@ async function summarize(doiEnc, idx) {
 
 // ---- Download ----
 function downloadPDF(doiEnc) {
+  if (!pdfDownloadsEnabled) {
+    showToast('PDF downloads are available only when running locally.', 'info');
+    return;
+  }
   const a = document.createElement('a');
   a.href = BASE + '/api/download-pdf/' + doiEnc;
   a.download = '';

@@ -4,6 +4,8 @@ articles/*.md
 articles/*.pdf
 articles/*_deep.json
 articles/.article_meta_cache.json
+articles/.cookies.json
+articles/.*cookies*.json
 reports/*
 __pycache__/
 *.pyc

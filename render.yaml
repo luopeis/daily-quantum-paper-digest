@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: daily-quantum-digest
+    env: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn web_app:app
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: ENABLE_PDF_DOWNLOADS
+        value: "false"
+      - key: ENABLE_BROWSER_LOGIN
+        value: "false"
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: DEEPSEEK_BASE_URL
+        value: https://api.deepseek.com

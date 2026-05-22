@@ -8,5 +8,8 @@ echo   Opening http://localhost:5050
 echo ========================================
 echo.
 set PYTHONIOENCODING=utf-8
+set APP_ENV=local
+set ENABLE_PDF_DOWNLOADS=true
+set ENABLE_BROWSER_LOGIN=true
 python web_app.py
 pause

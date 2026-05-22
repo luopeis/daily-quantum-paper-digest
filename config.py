@@ -9,6 +9,23 @@ REPORTS_DIR = BASE_DIR / "reports"
 ARTICLES_DIR.mkdir(exist_ok=True)
 REPORTS_DIR.mkdir(exist_ok=True)
 
+APP_ENV = os.getenv("APP_ENV", "local").lower()
+IS_PRODUCTION = APP_ENV in {"prod", "production"}
+
+
+def _env_bool(name, default):
+    return os.getenv(name, default).strip().lower() in {"1", "true", "yes", "on"}
+
+
+ENABLE_PDF_DOWNLOADS = _env_bool(
+    "ENABLE_PDF_DOWNLOADS",
+    "false" if IS_PRODUCTION else "true",
+)
+ENABLE_BROWSER_LOGIN = _env_bool(
+    "ENABLE_BROWSER_LOGIN",
+    "false" if IS_PRODUCTION else "true",
+)
+
 JOURNALS = {
     "Nature": "https://www.nature.com/nature.rss",
     "Nature Photonics": "https://www.nature.com/nphoton.rss",
@@ -79,7 +96,7 @@ QUANTUM_KEYWORDS = [
 # First run: browser opens for manual institutional login, cookies saved.
 # Subsequent runs: cookies reused. If expired, browser re-opens.
 
-DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "sk-20bd8485e94040f7885f23e86cdfec39")
+DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
 DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 DEEPSEEK_FILTER_MODEL = os.getenv("DEEPSEEK_FILTER_MODEL", "deepseek-v4-flash")
 DEEPSEEK_TRANSLATE_MODEL = os.getenv("DEEPSEEK_TRANSLATE_MODEL", "deepseek-v4-flash")
