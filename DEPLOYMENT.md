@@ -23,7 +23,7 @@ If the provider does not read `render.yaml`, configure it manually:
 
 ```bash
 Build command: pip install -r requirements.txt
-Start command: gunicorn web_app:app
+Start command: gunicorn --timeout 300 web_app:app
 ```
 
 ## Local PDF mode
